@@ -37,12 +37,103 @@ import Foundation
       l.allowList(
         running: ["one"], detected: [], enabled: true, trusted: true, conflict: false,
         installed: true) == nil)
+
+    // Sticky allowlist tests (Issue 1: avoid unnecessary assertion churn when unrelated apps quit)
+    let firstAllow = l.allowList(
+      running: ["one", "other", "transient"], detected: ["one"], enabled: true, trusted: true,
+      conflict: false, installed: true)!
+    let afterQuitAllow = l.allowList(
+      running: ["one", "other"], detected: ["one"], enabled: true, trusted: true,
+      conflict: false, installed: true, stickyAllowed: Set(firstAllow))!
+    check(afterQuitAllow == firstAllow)
+    var l2 = l
+    l2.toggle("other")
+    let afterHideOther = l2.allowList(
+      running: ["one", "other"], detected: ["one", "other"], enabled: true, trusted: true,
+      conflict: false, installed: true, stickyAllowed: Set(firstAllow))!
+    check(!afterHideOther.contains("other"))
+    check(afterHideOther.contains("transient"))
+
+    // Wheel gate tests
     var wheel = WheelGate()
     check(!wheel.accept(time: 0, delta: 1, onBar: false, momentum: false))
     check(wheel.accept(time: 0, delta: 1, onBar: true, momentum: false))
     check(!wheel.accept(time: 0.2, delta: 1, onBar: true, momentum: false))
     check(!wheel.accept(time: 1, delta: 1, onBar: true, momentum: true))
     check(wheel.accept(time: 1, delta: 1, onBar: true, momentum: false))
+
+    // FocusClassifier tests (Issue 5)
+    check(
+      !FocusClassifier.classify(
+        identifier: "WiFi", description: "Wi-Fi", title: "", value: nil,
+        alwaysShownInMenuBar: true
+      ).isActive)
+    check(
+      !FocusClassifier.classify(
+        identifier: "Battery", description: "Battery", title: "100%", value: nil,
+        alwaysShownInMenuBar: true
+      ).isActive)
+    check(
+      !FocusClassifier.classify(
+        identifier: "Clock", description: "Clock", title: "22:00", value: nil,
+        alwaysShownInMenuBar: true
+      ).isActive)
+    check(
+      !FocusClassifier.classify(
+        identifier: "BentoBox-0", description: "Control Center", title: "", value: nil,
+        alwaysShownInMenuBar: true
+      ).isActive)
+
+    let dndEn = FocusClassifier.classify(
+      identifier: "FocusModes", description: "Focus, Do Not Disturb", title: "", value: nil,
+      alwaysShownInMenuBar: true)
+    check(dndEn.isActive && dndEn.modeName == "Do Not Disturb" && dndEn.symbolName == "moon.fill")
+
+    let dndZh = FocusClassifier.classify(
+      identifier: "FocusModes", description: "专注模式，勿扰模式", title: "", value: nil,
+      alwaysShownInMenuBar: true)
+    check(dndZh.isActive && dndZh.modeName == "勿扰模式" && dndZh.symbolName == "moon.fill")
+
+    let sleepEn = FocusClassifier.classify(
+      identifier: "FocusModes", description: "Focus, Sleep", title: "", value: nil,
+      alwaysShownInMenuBar: true)
+    check(sleepEn.isActive && sleepEn.modeName == "Sleep" && sleepEn.symbolName == "bed.double.fill")
+
+    let workZh = FocusClassifier.classify(
+      identifier: "FocusModes", description: "专注模式，工作", title: "", value: nil,
+      alwaysShownInMenuBar: true)
+    check(workZh.isActive && workZh.modeName == "工作" && workZh.symbolName == "briefcase.fill")
+
+    let drivingEn = FocusClassifier.classify(
+      identifier: "FocusModes", description: "Focus, Driving", title: "", value: nil,
+      alwaysShownInMenuBar: true)
+    check(drivingEn.isActive && drivingEn.modeName == "Driving" && drivingEn.symbolName == "car.fill")
+
+    let readingEn = FocusClassifier.classify(
+      identifier: "FocusModes", description: "Focus, Reading", title: "", value: nil,
+      alwaysShownInMenuBar: true)
+    check(readingEn.isActive && readingEn.modeName == "Reading" && readingEn.symbolName == "book.fill")
+
+    check(
+      !FocusClassifier.classify(
+        identifier: "FocusModes", description: "Focus", title: "", value: nil,
+        alwaysShownInMenuBar: true
+      ).isActive)
+    check(
+      !FocusClassifier.classify(
+        identifier: "FocusModes", description: "专注模式", title: "", value: "0",
+        alwaysShownInMenuBar: true
+      ).isActive)
+    check(
+      FocusClassifier.classify(
+        identifier: "FocusModes", description: "Focus", title: "", value: nil,
+        alwaysShownInMenuBar: false
+      ).isActive)
+    check(
+      FocusClassifier.classify(
+        identifier: "FocusModes", description: "Focus", title: "", value: "1",
+        alwaysShownInMenuBar: true
+      ).isActive)
 
     // Appearance tests
     check(AppearanceConfig.clampColumns(1) == 3)
@@ -51,7 +142,6 @@ import Foundation
     check(AppearanceConfig.clampColumns(5) == 5)
     check(AppearanceConfig.clampColumns(9) == 5)
 
-    // MenuBarIcon symbol resolution across all states
     for icon in MenuBarIcon.allCases {
       let s00 = icon.symbolName(isOpen: false, isActive: false)
       let s01 = icon.symbolName(isOpen: false, isActive: true)
@@ -70,7 +160,6 @@ import Foundation
     check(MenuBarIcon.ice.symbolName(isOpen: true, isActive: true) == "snowflake.circle.fill")
     check(MenuBarIcon.arrowLeft.symbolName(isOpen: true, isActive: false) == "chevron.right")
 
-    // Grid width & growth with columns / icon sizes
     var cfg = AppearanceConfig()
     let w3 = {
       var c = cfg
@@ -97,7 +186,6 @@ import Foundation
     let wLarge = cfg.gridPanelWidth()
     check(wCompact < wRegular && wRegular < wLarge)
 
-    // Grid scroll height (0, 1, partial row, exact multiple, >4 rows cap)
     cfg = AppearanceConfig()
     cfg.gridColumns = 4
     check(cfg.gridScrollHeight(itemCount: 0) == 0)
@@ -111,7 +199,14 @@ import Foundation
     check(h5 > h4)
     check(h16 > h5 && h30 == h16)
 
-    // Bar width growth & maxWidth cap
+    // Wide bar tile sizing & dynamic barPanelWidth
+    let squareW = IconSize.regular.barTileWidth(showLabel: false, imageAspectRatio: 1.0)
+    let wideW = IconSize.regular.barTileWidth(showLabel: false, imageAspectRatio: 3.0)
+    let ultraWideW = IconSize.regular.barTileWidth(showLabel: false, imageAspectRatio: 10.0)
+    check(squareW == IconSize.regular.barTileWidth(showLabel: false))
+    check(wideW > squareW)
+    check(ultraWideW == 128)
+
     cfg = AppearanceConfig()
     cfg.panelStyle = .bar
     let bw1 = cfg.barPanelWidth(itemCount: 1, maxWidth: 500)
@@ -122,15 +217,33 @@ import Foundation
     check(bw30 == 500)
     let bwMinCap = cfg.barPanelWidth(itemCount: 30, maxWidth: 100)
     check(bwMinCap == 220)
+    let bwTiles = cfg.barPanelWidth(tileWidths: [40, 92, 40], maxWidth: 500)
+    check(bwTiles == 40 + 92 + 40 + 8 + 104 + 20)
 
-    // Bar height with labels off vs on
+    // MenuBarCrop tests (Issue 2)
+    let display = CGRect(x: 0, y: 0, width: 1470, height: 956)
+    let validItem = CGRect(x: 1100, y: 4, width: 32, height: 24)
+    check(MenuBarCrop.isValidMenuBarFrame(validItem, displayFrame: display))
+    let cropRect = MenuBarCrop.pixelCropRect(
+      itemFrame: validItem, displayFrame: display, stripWidthPx: 2940, stripHeightPx: 88, scale: 2)
+    check(cropRect == CGRect(x: 2200, y: 8, width: 64, height: 48))
+
+    let edgeItem = CGRect(x: 1450, y: 4, width: 32, height: 24)
+    let edgeCrop = MenuBarCrop.pixelCropRect(
+      itemFrame: edgeItem, displayFrame: display, stripWidthPx: 2940, stripHeightPx: 88, scale: 2)
+    check(edgeCrop == CGRect(x: 2900, y: 8, width: 40, height: 48))
+
+    check(!MenuBarCrop.isValidMenuBarFrame(CGRect(x: 100, y: 120, width: 30, height: 24), displayFrame: display))
+    check(!MenuBarCrop.isValidMenuBarFrame(CGRect(x: 100, y: 4, width: 0, height: 24), displayFrame: display))
+    check(!MenuBarCrop.isValidMenuBarFrame(CGRect(x: 100, y: 4, width: 400, height: 24), displayFrame: display))
+    check(!MenuBarCrop.isValidMenuBarFrame(CGRect(x: 2000, y: 4, width: 30, height: 24), displayFrame: display))
+
     cfg.barShowLabels = false
     let bhNoLabel = cfg.barPanelHeight()
     cfg.barShowLabels = true
     let bhLabel = cfg.barPanelHeight()
     check(bhLabel > bhNoLabel)
 
-    // Status item badge title formatting
     cfg.showCountBadge = false
     check(cfg.statusItemTitle(active: true, hiddenCount: 3).isEmpty)
     cfg.showCountBadge = true
@@ -138,7 +251,6 @@ import Foundation
     check(cfg.statusItemTitle(active: true, hiddenCount: 0).isEmpty)
     check(cfg.statusItemTitle(active: true, hiddenCount: 5) == " 5")
 
-    // Status item tooltip strings
     check(cfg.statusItemTooltip(enabled: true, active: true, hiddenCount: 3).contains("已收纳 3"))
     check(cfg.statusItemTooltip(enabled: true, active: false, hiddenCount: 3).contains("等待收纳就绪"))
     check(cfg.statusItemTooltip(enabled: false, active: false, hiddenCount: 0).contains("仅面板模式"))

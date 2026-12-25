@@ -14,6 +14,7 @@ private struct Tile: View {
   let item: Extra
   let label: String
   let iconSize: IconSize
+  let liveIcon: NSImage?
   let animate: Bool
   let hovered: Bool
   let onHoverChanged: (Bool) -> Void
@@ -22,8 +23,18 @@ private struct Tile: View {
   var body: some View {
     Button(action: action) {
       VStack(spacing: 5) {
-        AppImage(pid: item.pid, size: iconSize.gridIconDimension)
-          .shadow(color: .black.opacity(0.14), radius: 2, y: 1)
+        if let liveIcon {
+          Image(nsImage: liveIcon)
+            .interpolation(.high)
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: iconSize.gridTileWidth - 14, maxHeight: iconSize.gridIconDimension)
+            .frame(height: iconSize.gridIconDimension)
+            .shadow(color: .black.opacity(0.1), radius: 1, y: 0.5)
+        } else {
+          AppImage(pid: item.pid, size: iconSize.gridIconDimension)
+            .shadow(color: .black.opacity(0.14), radius: 2, y: 1)
+        }
         Text(label)
           .font(.system(size: iconSize == .compact ? 10 : 10.5, weight: .medium))
           .lineLimit(1)
@@ -51,6 +62,8 @@ private struct BarTile: View {
   let item: Extra
   let label: String
   let iconSize: IconSize
+  let liveIcon: NSImage?
+  let tileWidth: CGFloat
   let showLabel: Bool
   let animate: Bool
   let hovered: Bool
@@ -58,12 +71,20 @@ private struct BarTile: View {
   let action: () -> Void
 
   var body: some View {
-    let width = iconSize.barTileWidth(showLabel: showLabel)
     let height = iconSize.barTileHeight(showLabel: showLabel)
     Button(action: action) {
       VStack(spacing: 3) {
-        AppImage(pid: item.pid, size: iconSize.barIconDimension)
-          .shadow(color: .black.opacity(0.14), radius: 1.5, y: 1)
+        if let liveIcon {
+          Image(nsImage: liveIcon)
+            .interpolation(.high)
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: tileWidth - 10, maxHeight: iconSize.barIconDimension)
+            .frame(height: iconSize.barIconDimension)
+        } else {
+          AppImage(pid: item.pid, size: iconSize.barIconDimension)
+            .shadow(color: .black.opacity(0.14), radius: 1.5, y: 1)
+        }
         if showLabel {
           Text(label)
             .font(.system(size: 9.5, weight: .medium))
@@ -71,7 +92,7 @@ private struct BarTile: View {
             .truncationMode(.tail)
         }
       }
-      .frame(width: width, height: height)
+      .frame(width: tileWidth, height: height)
       .background(
         .primary.opacity(hovered ? 0.13 : 0.04),
         in: RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -156,10 +177,17 @@ struct Panel: View {
     store.trusted && !store.editing && !store.chosen.isEmpty && store.appearance.panelStyle == .bar
   }
 
+  private func barTileWidth(for item: Extra) -> CGFloat {
+    let img = store.liveIcon(for: item)
+    let ratio = img.map { $0.size.width / max(1, $0.size.height) }
+    return store.appearance.iconSize.barTileWidth(
+      showLabel: store.appearance.barShowLabels, imageAspectRatio: ratio)
+  }
+
   private var panelWidth: CGFloat {
     if isBarMode {
-      return store.appearance.barPanelWidth(
-        itemCount: store.chosen.count, maxWidth: store.barMaxWidth)
+      let widths = store.chosen.map { barTileWidth(for: $0) }
+      return store.appearance.barPanelWidth(tileWidths: widths, maxWidth: store.barMaxWidth)
     }
     if store.editing || !store.trusted || store.chosen.isEmpty {
       return AppearanceConfig.managerWidth
@@ -207,6 +235,8 @@ struct Panel: View {
                 item: item,
                 label: label(for: item, in: selected),
                 iconSize: store.appearance.iconSize,
+                liveIcon: store.liveIcon(for: item),
+                tileWidth: barTileWidth(for: item),
                 showLabel: store.appearance.barShowLabels,
                 animate: store.appearance.animateTransitions,
                 hovered: store.hoveredTileID == item.id,
@@ -308,6 +338,16 @@ struct Panel: View {
         Spacer()
         if store.trusted {
           if !store.editing {
+            if store.appearance.captureLiveIcons && store.screenCaptureGranted {
+              Button {
+                store.recaptureLiveIcons()
+              } label: {
+                Image(systemName: "camera.viewfinder")
+              }
+              .buttonStyle(.borderless)
+              .disabled(store.capturingIcons)
+              .help("捕获最新菜单栏图标")
+            }
             Button {
               store.setPanelStyle(.bar)
             } label: {
@@ -379,6 +419,7 @@ struct Panel: View {
                 item: item,
                 label: label(for: item, in: selected),
                 iconSize: store.appearance.iconSize,
+                liveIcon: store.liveIcon(for: item),
                 animate: store.appearance.animateTransitions,
                 hovered: store.hoveredTileID == item.id,
                 onHoverChanged: { inside in
@@ -658,6 +699,49 @@ struct Panel: View {
             "菜单栏显示收纳数量",
             isOn: Binding(get: { store.appearance.showCountBadge }, set: store.setShowCountBadge)
           )
+        }
+
+        Divider()
+
+        VStack(alignment: .leading, spacing: 8) {
+          section("真实图标与系统状态")
+          Toggle(
+            "显示真实菜单栏图标（需屏幕录制）",
+            isOn: Binding(
+              get: { store.appearance.captureLiveIcons }, set: store.setCaptureLiveIcons)
+          )
+          if store.appearance.captureLiveIcons {
+            HStack(spacing: 6) {
+              Circle()
+                .fill(store.screenCaptureGranted ? Color.green : Color.orange)
+                .frame(width: 6, height: 6)
+              Text(store.screenCaptureGranted ? "屏幕录制已授权" : "未授权屏幕录制")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+              Spacer()
+              if store.screenCaptureGranted {
+                Button(store.capturingIcons ? "捕获中…" : "立即捕获") {
+                  store.recaptureLiveIcons()
+                }
+                .controlSize(.mini)
+                .disabled(store.capturingIcons)
+              } else {
+                Button("前往授权") {
+                  ScreenCaptureAccess.request()
+                }
+                .controlSize(.mini)
+                .buttonStyle(.borderedProminent)
+              }
+            }
+          }
+          Toggle(
+            "收纳时在菜单栏代显勿扰/专注模式",
+            isOn: Binding(get: { store.appearance.showFocusProxy }, set: store.setShowFocusProxy)
+          )
+          Text("隐藏期间系统不绘制被隐藏图标，FoldBar 会在收纳前捕获真实图标；专注模式受系统接口限制会暂时隐藏，开启代显后将在菜单栏补充提示。")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
 
         Divider()

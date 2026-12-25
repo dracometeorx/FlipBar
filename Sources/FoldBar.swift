@@ -5,10 +5,12 @@ import SwiftUI
   let store = Store()
   let panel = NSPopover()
   private var item: NSStatusItem!
+  private var focusItem: NSStatusItem?
   private var wheel = WheelGate()
   private var globalScroll: Any?
   private var localScroll: Any?
   private var idle: Timer?
+  private var liveTimer: Timer?
   private var lastTouch = Date()
   private var events: Any?
   private var lastDismiss = Date.distantPast
@@ -41,8 +43,10 @@ import SwiftUI
     store.closeImmediate = { [weak self] in self?.closeWithoutAnimation() }
     store.show = { [weak self] in self?.open() }
     store.appearanceChanged = { [weak self] in self?.updateStatusButton() }
+    store.focusChanged = { [weak self] in self?.updateFocusStatusItem() }
     store.start()
     updateStatusButton()
+    updateFocusStatusItem()
     installScroll()
     if !store.trusted || store.layout.order.isEmpty {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.open() }
@@ -73,6 +77,12 @@ import SwiftUI
       let appearanceItem = menu.addItem(
         withTitle: "外观设置…", action: #selector(openAppearance), keyEquivalent: "")
       appearanceItem.target = self
+      if store.appearance.captureLiveIcons && store.screenCaptureGranted {
+        let captureItem = menu.addItem(
+          withTitle: "更新真实菜单栏图标", action: #selector(recaptureIcons), keyEquivalent: "")
+        captureItem.target = self
+        captureItem.isEnabled = !store.capturingIcons
+      }
       menu.addItem(.separator())
       if store.enabled {
         let restoreItem = menu.addItem(
@@ -110,9 +120,43 @@ import SwiftUI
     store.editing = true
     open()
   }
+  @objc private func recaptureIcons() { store.recaptureLiveIcons() }
+  @objc private func focusClicked() { store.openFocus() }
   @objc private func enableHiding() { store.setEnabled(true) }
   @objc private func restore() { store.setEnabled(false) }
   @objc private func quit() { NSApp.terminate(nil) }
+  private func updateFocusStatusItem() {
+    let shouldShow = store.active && store.appearance.showFocusProxy && store.focusInfo.isActive
+    if shouldShow {
+      let target: NSStatusItem
+      if let existing = focusItem {
+        target = existing
+      } else {
+        target = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        target.autosaveName = "FoldBarFocusProxy"
+        focusItem = target
+      }
+      if let button = target.button {
+        let config = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .medium)
+        let image =
+          NSImage(
+            systemSymbolName: store.focusInfo.symbolName,
+            accessibilityDescription: store.focusInfo.displayLabel
+          )?.withSymbolConfiguration(config)
+          ?? NSImage(systemSymbolName: "moon.fill", accessibilityDescription: "专注模式")
+        image?.isTemplate = true
+        button.image = image
+        button.title = ""
+        button.imagePosition = .imageOnly
+        button.toolTip = "\(store.focusInfo.displayLabel)（FoldBar 代显 · 点击打开专注模式）"
+        button.target = self
+        button.action = #selector(focusClicked)
+      }
+    } else if let existing = focusItem {
+      NSStatusBar.system.removeStatusItem(existing)
+      focusItem = nil
+    }
+  }
   private func updateStatusButton() {
     guard let button = item?.button else { return }
     panel.animates = store.appearance.animateTransitions
@@ -135,6 +179,7 @@ import SwiftUI
     button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
     button.toolTip = store.appearance.statusItemTooltip(
       enabled: store.enabled, active: isActive, hiddenCount: count)
+    updateFocusStatusItem()
   }
   private func closeWithoutAnimation() {
     guard panel.isShown else { return }
@@ -157,6 +202,17 @@ import SwiftUI
     idle?.invalidate()
     idle = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
       Task { @MainActor in self?.checkIdle() }
+    }
+    liveTimer?.invalidate()
+    if !store.active && store.appearance.captureLiveIcons && store.screenCaptureGranted {
+      liveTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        Task { @MainActor in
+          guard let self, !self.store.active, self.store.appearance.captureLiveIcons,
+            self.store.screenCaptureGranted
+          else { return }
+          self.store.captureVisibleIconsIfNeeded(from: self.store.entries)
+        }
+      }
     }
     if let events { NSEvent.removeMonitor(events) }
     events = NSEvent.addLocalMonitorForEvents(matching: [
@@ -187,6 +243,8 @@ import SwiftUI
     store.hoveredRowID = nil
     idle?.invalidate()
     idle = nil
+    liveTimer?.invalidate()
+    liveTimer = nil
     if let events {
       NSEvent.removeMonitor(events)
       self.events = nil
@@ -227,5 +285,13 @@ import SwiftUI
       open()
     }
   }
-  func applicationWillTerminate(_ notification: Notification) { store.stop() }
+  func applicationWillTerminate(_ notification: Notification) {
+    idle?.invalidate()
+    liveTimer?.invalidate()
+    if let focusItem {
+      NSStatusBar.system.removeStatusItem(focusItem)
+      self.focusItem = nil
+    }
+    store.stop()
+  }
 }

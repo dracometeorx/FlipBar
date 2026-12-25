@@ -62,6 +62,15 @@ enum IconSize: String, CaseIterable, Equatable {
     showLabel ? max(barIconDimension + 28, 56) : barIconDimension + 14
   }
 
+  func barTileWidth(showLabel: Bool, imageAspectRatio: CGFloat?) -> CGFloat {
+    let base = barTileWidth(showLabel: showLabel)
+    guard let ratio = imageAspectRatio, ratio.isFinite, ratio > 1.25 else {
+      return base
+    }
+    let target = ceil(barIconDimension * min(ratio, 4.5)) + 14
+    return min(128, max(base, target))
+  }
+
   func barTileHeight(showLabel: Bool) -> CGFloat {
     showLabel ? barIconDimension + 28 : barIconDimension + 14
   }
@@ -120,6 +129,8 @@ struct AppearanceConfig: Equatable {
   var menuBarIcon: MenuBarIcon = .chevron
   var showCountBadge: Bool = false
   var animateTransitions: Bool = true
+  var captureLiveIcons: Bool = true
+  var showFocusProxy: Bool = true
 
   static func clampColumns(_ value: Int) -> Int {
     min(max(value, 3), 5)
@@ -149,6 +160,14 @@ struct AppearanceConfig: Equatable {
     return min(max(total, 196), max(220, maxWidth))
   }
 
+  func barPanelWidth(tileWidths: [CGFloat], maxWidth: CGFloat = 540) -> CGFloat {
+    let widths = tileWidths.isEmpty ? [iconSize.barTileWidth(showLabel: barShowLabels)] : tileWidths
+    let itemsW = widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * 4
+    let controlsW: CGFloat = 104
+    let total = itemsW + controlsW + 20
+    return min(max(total, 196), max(220, maxWidth))
+  }
+
   func barPanelHeight() -> CGFloat {
     iconSize.barTileHeight(showLabel: barShowLabels) + 16
   }
@@ -165,5 +184,43 @@ struct AppearanceConfig: Equatable {
       return "FoldBar · 等待收纳就绪（点击展开，右键管理）"
     }
     return "FoldBar · 仅面板模式（点击展开，右键管理）"
+  }
+}
+
+enum MenuBarCrop {
+  static func isValidMenuBarFrame(
+    _ frame: CGRect, displayFrame: CGRect, maxBarHeight: CGFloat = 64
+  ) -> Bool {
+    guard frame.minX.isFinite, frame.minY.isFinite, frame.width.isFinite, frame.height.isFinite,
+      displayFrame.minX.isFinite, displayFrame.minY.isFinite,
+      displayFrame.width.isFinite, displayFrame.height.isFinite
+    else { return false }
+    guard frame.width >= 8, frame.height >= 8, frame.width <= 360, frame.height <= maxBarHeight
+    else { return false }
+    guard displayFrame.intersects(frame) else { return false }
+    return frame.minY >= displayFrame.minY - 4 && frame.maxY <= displayFrame.minY + maxBarHeight + 8
+  }
+
+  static func pixelCropRect(
+    itemFrame: CGRect,
+    displayFrame: CGRect,
+    stripWidthPx: Int,
+    stripHeightPx: Int,
+    scale: CGFloat
+  ) -> CGRect? {
+    guard scale.isFinite, scale > 0, stripWidthPx > 0, stripHeightPx > 0 else { return nil }
+    guard isValidMenuBarFrame(itemFrame, displayFrame: displayFrame) else { return nil }
+    let localX = itemFrame.minX - displayFrame.minX
+    let localY = itemFrame.minY - displayFrame.minY
+    let raw = CGRect(
+      x: floor(localX * scale),
+      y: floor(localY * scale),
+      width: ceil(itemFrame.width * scale),
+      height: ceil(itemFrame.height * scale)
+    )
+    let bounds = CGRect(x: 0, y: 0, width: CGFloat(stripWidthPx), height: CGFloat(stripHeightPx))
+    let clamped = raw.intersection(bounds)
+    guard !clamped.isNull, clamped.width >= 4, clamped.height >= 4 else { return nil }
+    return clamped
   }
 }

@@ -14,8 +14,18 @@
 @end
 static Class configClass, leaseClass;
 
+static void FBInvalidateQuietly(id<FBLease> lease) {
+    if (!lease) return;
+    @try {
+        [lease invalidate];
+    } @catch (NSException *exception) {
+    }
+}
+
 @implementation FBVisibility {
-    id<FBLease> _lease;
+    id<FBLease> _activeLease;
+    id<FBLease> _pendingLease;
+    NSUInteger _generation;
 }
 + (BOOL)available {
     static dispatch_once_t once;
@@ -43,27 +53,57 @@ static Class configClass, leaseClass;
     } @catch (NSException *exception) { return NO; }
 }
 - (BOOL)begin:(NSArray<NSString *> *)allowed reply:(void (^)(BOOL))reply {
-    [self stop];
     if (![FBVisibility available] || ![allowed containsObject:NSBundle.mainBundle.bundleIdentifier]) return NO;
+    // Overlap new-before-old: keep _activeLease alive until the replacement activates
+    // so hidden menu bar icons never briefly flash back during allowlist refreshes.
+    id<FBLease> stalePending = _pendingLease;
+    _pendingLease = nil;
+    FBInvalidateQuietly(stalePending);
+
+    id<FBLease> next = nil;
     @try {
         id options = [FBVisibility options:allowed];
         if (!options) return NO;
-        _lease = [[leaseClass alloc] init];
-        if (!_lease) return NO;
-        [_lease activateWithConfiguration:options completionHandler:^(NSError *error){
+        next = [[leaseClass alloc] init];
+        if (!next) return NO;
+        NSUInteger gen = ++_generation;
+        _pendingLease = next;
+        __weak typeof(self) weakSelf = self;
+        [next activateWithConfiguration:options completionHandler:^(NSError *error) {
             BOOL ok = error == nil;
-            dispatch_async(dispatch_get_main_queue(), ^{ reply(ok); });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(self) strongSelf = weakSelf;
+                if (!strongSelf || gen != strongSelf->_generation) {
+                    FBInvalidateQuietly(next);
+                    return;
+                }
+                strongSelf->_pendingLease = nil;
+                if (ok) {
+                    id<FBLease> old = strongSelf->_activeLease;
+                    strongSelf->_activeLease = next;
+                    FBInvalidateQuietly(old);
+                    reply(YES);
+                } else {
+                    FBInvalidateQuietly(next);
+                    reply(NO);
+                }
+            });
         }];
         return YES;
     } @catch (NSException *exception) {
-        [self stop];
+        FBInvalidateQuietly(next);
+        _pendingLease = nil;
         return NO;
     }
 }
 - (void)stop {
-    id<FBLease> old = _lease;
-    _lease = nil;
-    @try { [old invalidate]; } @catch (NSException *exception) {}
+    _generation += 1;
+    id<FBLease> pending = _pendingLease;
+    id<FBLease> active = _activeLease;
+    _pendingLease = nil;
+    _activeLease = nil;
+    FBInvalidateQuietly(pending);
+    FBInvalidateQuietly(active);
 }
 - (void)dealloc { [self stop]; }
 @end

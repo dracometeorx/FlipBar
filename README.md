@@ -26,7 +26,10 @@ macOS 27 · Apple Silicon · SwiftUI + AppKit · MIT
 
 ## 权限和数据
 
-- 只请求辅助功能。这个权限本身很广。代码仅枚举第三方应用的 AXExtrasMenuBar，读取菜单栏项目名称和说明，点击时调用 AXPress，必要时调用 AXShowMenu。不会读取下拉菜单内容。见 Sources/Access.swift。
+- 默认只请求辅助功能，用于枚举第三方应用的 `AXExtrasMenuBar`、读取菜单栏项目名称/位置，并在点击时调用 `AXPress`（必要时 `AXShowMenu`）。不会读取下拉菜单内容。见 [Access.swift](Sources/Access.swift)。
+- 可选请求「屏幕录制」权限，用于通过 `ScreenCaptureKit` 在未隐藏期间捕获真实的菜单栏图标画面（在「外观 → 真实图标与系统状态」中可随时关闭或重新授权），未授权时自动回退为应用图标。见 [Capture.swift](Sources/Capture.swift)。
+- 切换白名单时采用「新断言激活后再释放旧断言」的重叠切换策略，并保留 `stickyAllowed` 以避免无关应用退出造成菜单栏图标闪烁。见 [Visibility.m](Sources/Visibility.m)。
+- 开启「收纳时在菜单栏代显勿扰/专注模式」后，收纳期间会通过辅助功能识别控制中心的专注模式状态并在 FoldBar 旁补充图标提示，点击可打开专注模式设置或弹窗。
 - 选择滚动展开后，使用 NSEvent 监听滚轮事件，根据鼠标位置和惯性判断是否展开。关闭该选项会移除监听。面板打开期间仅在本应用内部处理 Esc 和交互计时。
 - 本地 UserDefaults 保存你选择的应用标识、顺序和开关。没有网络请求代码、账户、自动更新、遥测、屏幕捕获、定位服务、后台守护进程或第三方依赖。没有开启 App Sandbox。卸载时退出，移除 FoldBar.app 并在系统设置撤销权限。
 - 这份源码没有导入任何个人偏好、应用列表、截图或凭据。
