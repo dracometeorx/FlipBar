@@ -1,4 +1,4 @@
-.PHONY: build test icon check
+.PHONY: build test icon check install run clean
 build:
 	@bash Scripts/compile.sh
 test:
@@ -10,3 +10,9 @@ icon:
 check: test build
 	@plutil -lint Resources/Info.plist
 	@codesign --verify --strict --deep "$${FOLDBAR_PRODUCT:-.build/FoldBar.app}"
+install:
+	@bash Scripts/install.sh
+run: build
+	@open "$${FOLDBAR_PRODUCT:-.build/FoldBar.app}"
+clean:
+	@rm -rf .build
