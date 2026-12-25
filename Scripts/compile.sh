@@ -15,6 +15,18 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 xcrun swiftc "${args[@]}" -O -parse-as-library Sources/*.swift -o "$app/Contents/MacOS/FoldBar"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp Resources/FoldBar.icns "$app/Contents/Resources/"
-/usr/bin/codesign --force --options runtime --sign "${SIGN_IDENTITY:--}" "$app"
+resolve_sign_identity() {
+  if [[ -n "${SIGN_IDENTITY:-}" ]]; then
+    printf '%s' "$SIGN_IDENTITY"
+    return
+  fi
+  if /usr/bin/security find-identity -p codesigning 2>/dev/null | grep -Fq '"FoldBar Dev"'; then
+    printf '%s' "FoldBar Dev"
+    return
+  fi
+  printf '%s' "-"
+}
+sign_id="$(resolve_sign_identity)"
+/usr/bin/codesign --force --options runtime --sign "$sign_id" "$app"
 /usr/bin/codesign --verify --strict --deep "$app"
 echo "$app"

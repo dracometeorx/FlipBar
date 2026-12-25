@@ -22,7 +22,7 @@ macOS 27 · Apple Silicon · SwiftUI + AppKit · MIT
     make clean
     open -R .build/FoldBar.app
 
-第一条运行测试、编译并检查签名，`make install` 会安全替换 `/Applications/FoldBar.app` 并启动，`make run` 直接运行 `.build/FoldBar.app` 预览，`make clean` 清理构建产物，最后一条在 Finder 中定位应用。退出旧副本后把新应用放入 /Applications（或直接运行 `make install`）。make icon 可以从 Scripts/Icon.swift 再生成图标。默认使用本地临时签名，没有 Apple 公证。若收到下载来源警告，建议审核并在本机编译，无需关闭 Gatekeeper。重新编译后可能需要在辅助功能中移除旧副本并重新选择。可通过 SIGN_IDENTITY 传入自己的签名身份。
+第一条运行测试、编译并检查签名，`make install` 会安全替换 `/Applications/FoldBar.app` 并启动，`make run` 直接运行 `.build/FoldBar.app` 预览，`make clean` 清理构建产物，最后一条在 Finder 中定位应用。退出旧副本后把新应用放入 /Applications（或直接运行 `make install`）。make icon 可以从 Scripts/Icon.swift 再生成图标。若本机钥匙串中存在名为 `FoldBar Dev` 的代码签名证书，`compile.sh` 与 `make install` 会自动优先使用它（可通过 `SIGN_IDENTITY` 显式覆盖），否则回退到本地临时签名；无 Apple 公证。若收到下载来源警告，建议审核并在本机编译，无需关闭 Gatekeeper。首次从临时签名切换到固定证书时，可能需要在辅助功能中移除旧副本并重新勾选一次。
 
 ## 权限和数据
 

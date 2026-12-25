@@ -18,9 +18,22 @@ for arg in "$@"; do
   esac
 done
 
+resolve_sign_identity() {
+  if [[ -n "${SIGN_IDENTITY:-}" ]]; then
+    printf '%s' "$SIGN_IDENTITY"
+    return
+  fi
+  if /usr/bin/security find-identity -p codesigning 2>/dev/null | grep -Fq '"FoldBar Dev"'; then
+    printf '%s' "FoldBar Dev"
+    return
+  fi
+  printf '%s' "-"
+}
+
 INSTALL_DIR="${INSTALL_DIR:-/Applications}"
 NO_LAUNCH="${NO_LAUNCH:-0}"
-SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+sign_id="$(resolve_sign_identity)"
+export SIGN_IDENTITY="$sign_id"
 src="${FOLDBAR_PRODUCT:-.build/FoldBar.app}"
 dst="$INSTALL_DIR/FoldBar.app"
 staging="$INSTALL_DIR/.FoldBar.app.staging"
@@ -53,6 +66,7 @@ if [[ "$NO_LAUNCH" != "1" ]]; then
 fi
 
 echo "Installed: $dst"
-if [[ "$SIGN_IDENTITY" == "-" ]]; then
+echo "Signed with: $sign_id"
+if [[ "$sign_id" == "-" ]]; then
   echo "Note: ad-hoc signing may require re-enabling FoldBar in System Settings → Privacy & Security → Accessibility (or pass SIGN_IDENTITY)."
 fi
