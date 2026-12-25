@@ -1,6 +1,11 @@
 import AppKit
 import SwiftUI
 
+enum ManagerTab: String, CaseIterable {
+  case apps
+  case appearance
+}
+
 @MainActor final class Store: ObservableObject {
   private let defaults = UserDefaults.standard
   private let lease = FBVisibility()
@@ -22,10 +27,38 @@ import SwiftUI
   @Published var scroll = UserDefaults.standard.bool(forKey: "scroll")
   @Published var autoClose = UserDefaults.standard.object(forKey: "autoClose") as? Bool ?? true
   @Published var editing = false
+  @Published var managerTab: ManagerTab = .apps
+  @Published var hoveredTileID: String?
+  @Published var hoveredRowID: String?
   @Published var active = false
+  @Published var appearance: AppearanceConfig
+  @Published var barMaxWidth: CGFloat = 540
   var close: () -> Void = {}
+  var closeImmediate: () -> Void = {}
   var show: () -> Void = {}
   var changeWheel: () -> Void = {}
+  var appearanceChanged: () -> Void = {}
+
+  init() {
+    let d = UserDefaults.standard
+    let style = PanelStyle(rawValue: d.string(forKey: "panelStyle") ?? "") ?? .grid
+    let storedCols = d.object(forKey: "gridColumns") as? Int ?? 4
+    let iconSize = IconSize(rawValue: d.string(forKey: "iconSize") ?? "") ?? .regular
+    let barShowLabels = d.bool(forKey: "barShowLabels")
+    let menuBarIcon = MenuBarIcon(rawValue: d.string(forKey: "menuBarIcon") ?? "") ?? .chevron
+    let showCountBadge = d.bool(forKey: "showCountBadge")
+    let animateTransitions = d.object(forKey: "animateTransitions") as? Bool ?? true
+    appearance = AppearanceConfig(
+      panelStyle: style,
+      gridColumns: AppearanceConfig.clampColumns(storedCols),
+      iconSize: iconSize,
+      barShowLabels: barShowLabels,
+      menuBarIcon: menuBarIcon,
+      showCountBadge: showCountBadge,
+      animateTransitions: animateTransitions
+    )
+  }
+
   let installed = Bundle.main.bundleURL.resolvingSymlinksInPath().path.hasPrefix("/Applications/")
   let supported =
     ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27
@@ -34,6 +67,7 @@ import SwiftUI
   var chosen: [Extra] {
     layout.order.flatMap { id in entries.filter { $0.bundle == id } }
   }
+  var hiddenCount: Int { chosen.count }
   var canEnable: Bool { installed && supported && trusted && conflict == nil && !chosen.isEmpty }
   var caution: String? {
     if let conflict { return "先退出 \(conflict)，避免两个工具同时调整菜单栏。" }
@@ -129,18 +163,56 @@ import SwiftUI
       }
       if self.entries != result { self.entries = result }
       self.updateVisibility()
+      self.appearanceChanged()
     }
   }
   func toggle(_ id: String) {
     layout.toggle(id)
     save()
     if layout.order.isEmpty { setEnabled(false) } else { updateVisibility() }
+    appearanceChanged()
   }
   func move(_ id: String, _ delta: Int) {
     layout.move(id, delta)
     save()
   }
   private func save() { defaults.set(layout.order, forKey: "order") }
+  func setPanelStyle(_ style: PanelStyle) {
+    appearance.panelStyle = style
+    defaults.set(style.rawValue, forKey: "panelStyle")
+    appearanceChanged()
+  }
+  func setGridColumns(_ columns: Int) {
+    let clamped = AppearanceConfig.clampColumns(columns)
+    appearance.gridColumns = clamped
+    defaults.set(clamped, forKey: "gridColumns")
+    appearanceChanged()
+  }
+  func setIconSize(_ size: IconSize) {
+    appearance.iconSize = size
+    defaults.set(size.rawValue, forKey: "iconSize")
+    appearanceChanged()
+  }
+  func setBarShowLabels(_ value: Bool) {
+    appearance.barShowLabels = value
+    defaults.set(value, forKey: "barShowLabels")
+    appearanceChanged()
+  }
+  func setMenuBarIcon(_ icon: MenuBarIcon) {
+    appearance.menuBarIcon = icon
+    defaults.set(icon.rawValue, forKey: "menuBarIcon")
+    appearanceChanged()
+  }
+  func setShowCountBadge(_ value: Bool) {
+    appearance.showCountBadge = value
+    defaults.set(value, forKey: "showCountBadge")
+    appearanceChanged()
+  }
+  func setAnimateTransitions(_ value: Bool) {
+    appearance.animateTransitions = value
+    defaults.set(value, forKey: "animateTransitions")
+    appearanceChanged()
+  }
   func setScroll(_ value: Bool) {
     scroll = value
     defaults.set(value, forKey: "scroll")
@@ -156,6 +228,7 @@ import SwiftUI
     defaults.set(enabled, forKey: "enabled")
     message = nil
     updateVisibility()
+    appearanceChanged()
   }
   func stop() {
     revision += 1
@@ -163,6 +236,7 @@ import SwiftUI
     current = nil
     pending = false
     active = false
+    appearanceChanged()
   }
   private func failed(_ note: String) {
     setEnabled(false)
@@ -184,7 +258,12 @@ import SwiftUI
     let sent = lease.begin(ids) { [weak self] success in
       guard let self, self.revision == ticket else { return }
       self.pending = false
-      if success { self.active = true } else { self.failed("系统拒绝了收纳请求，已解除隐藏。") }
+      if success {
+        self.active = true
+        self.appearanceChanged()
+      } else {
+        self.failed("系统拒绝了收纳请求，已解除隐藏。")
+      }
     }
     if !sent {
       failed("收纳接口不可用，已恢复显示。")
@@ -196,7 +275,7 @@ import SwiftUI
     }
   }
   func press(_ entry: Extra) {
-    close()
+    closeImmediate()
     DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.12) { [weak self] in
       let success = MenuAccess.open(entry)
       if !success {

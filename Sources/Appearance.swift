@@ -1,0 +1,169 @@
+import CoreGraphics
+import Foundation
+
+enum PanelStyle: String, CaseIterable, Equatable {
+  case grid
+  case bar
+
+  var title: String {
+    switch self {
+    case .grid: "网格"
+    case .bar: "横条"
+    }
+  }
+}
+
+enum IconSize: String, CaseIterable, Equatable {
+  case compact
+  case regular
+  case large
+
+  var title: String {
+    switch self {
+    case .compact: "小"
+    case .regular: "中"
+    case .large: "大"
+    }
+  }
+
+  var gridIconDimension: CGFloat {
+    switch self {
+    case .compact: 26
+    case .regular: 33
+    case .large: 40
+    }
+  }
+
+  var gridTileWidth: CGFloat {
+    switch self {
+    case .compact: 58
+    case .regular: 66
+    case .large: 76
+    }
+  }
+
+  var gridTileHeight: CGFloat {
+    switch self {
+    case .compact: 60
+    case .regular: 68
+    case .large: 78
+    }
+  }
+
+  var barIconDimension: CGFloat {
+    switch self {
+    case .compact: 22
+    case .regular: 26
+    case .large: 32
+    }
+  }
+
+  func barTileWidth(showLabel: Bool) -> CGFloat {
+    showLabel ? max(barIconDimension + 28, 56) : barIconDimension + 14
+  }
+
+  func barTileHeight(showLabel: Bool) -> CGFloat {
+    showLabel ? barIconDimension + 28 : barIconDimension + 14
+  }
+}
+
+enum MenuBarIcon: String, CaseIterable, Equatable {
+  case chevron
+  case dots
+  case fold
+  case grid
+  case ice
+  case arrowLeft
+
+  var title: String {
+    switch self {
+    case .chevron: "下箭头"
+    case .dots: "三点"
+    case .fold: "折叠线"
+    case .grid: "四宫格"
+    case .ice: "冰晶"
+    case .arrowLeft: "左箭头"
+    }
+  }
+
+  func symbolName(isOpen: Bool, isActive: Bool) -> String {
+    switch self {
+    case .chevron:
+      if isOpen { return "chevron.up" }
+      return isActive ? "chevron.down.circle.fill" : "chevron.down"
+    case .dots:
+      if isOpen || isActive { return "ellipsis.circle.fill" }
+      return "ellipsis.circle"
+    case .fold:
+      if isOpen || isActive { return "line.3.horizontal.decrease.circle.fill" }
+      return "line.3.horizontal.decrease"
+    case .grid:
+      if isOpen || isActive { return "square.grid.2x2.fill" }
+      return "square.grid.2x2"
+    case .ice:
+      if isOpen { return "snowflake.circle.fill" }
+      return isActive ? "snowflake" : "sparkle"
+    case .arrowLeft:
+      if isOpen { return "chevron.right" }
+      return isActive ? "chevron.left.circle.fill" : "chevron.left"
+    }
+  }
+}
+
+struct AppearanceConfig: Equatable {
+  static let managerWidth: CGFloat = 336
+
+  var panelStyle: PanelStyle = .grid
+  var gridColumns: Int = 4
+  var iconSize: IconSize = .regular
+  var barShowLabels: Bool = false
+  var menuBarIcon: MenuBarIcon = .chevron
+  var showCountBadge: Bool = false
+  var animateTransitions: Bool = true
+
+  static func clampColumns(_ value: Int) -> Int {
+    min(max(value, 3), 5)
+  }
+
+  func gridPanelWidth() -> CGFloat {
+    let cols = CGFloat(Self.clampColumns(gridColumns))
+    let spacing: CGFloat = 6
+    let contentWidth = cols * iconSize.gridTileWidth + max(0, cols - 1) * spacing + 32
+    return max(308, contentWidth)
+  }
+
+  func gridScrollHeight(itemCount: Int) -> CGFloat {
+    guard itemCount > 0 else { return 0 }
+    let cols = Self.clampColumns(gridColumns)
+    let rows = min(4, (itemCount + cols - 1) / cols)
+    let rowSpacing: CGFloat = 6
+    return CGFloat(rows) * iconSize.gridTileHeight + CGFloat(max(0, rows - 1)) * rowSpacing + 20
+  }
+
+  func barPanelWidth(itemCount: Int, maxWidth: CGFloat = 540) -> CGFloat {
+    let count = max(1, itemCount)
+    let tileW = iconSize.barTileWidth(showLabel: barShowLabels)
+    let itemsW = CGFloat(count) * tileW + CGFloat(max(0, count - 1)) * 4
+    let controlsW: CGFloat = 98
+    let total = itemsW + controlsW + 20
+    return min(max(total, 196), max(220, maxWidth))
+  }
+
+  func barPanelHeight() -> CGFloat {
+    iconSize.barTileHeight(showLabel: barShowLabels) + 16
+  }
+
+  func statusItemTitle(active: Bool, hiddenCount: Int) -> String {
+    (showCountBadge && active && hiddenCount > 0) ? " \(hiddenCount)" : ""
+  }
+
+  func statusItemTooltip(enabled: Bool, active: Bool, hiddenCount: Int) -> String {
+    if active && hiddenCount > 0 {
+      return "FoldBar · 已收纳 \(hiddenCount) 个图标（点击展开，右键管理）"
+    }
+    if enabled {
+      return "FoldBar · 等待收纳就绪（点击展开，右键管理）"
+    }
+    return "FoldBar · 仅面板模式（点击展开，右键管理）"
+  }
+}

@@ -38,8 +38,11 @@ import SwiftUI
     panel.contentViewController = host
     store.changeWheel = { [weak self] in self?.installScroll() }
     store.close = { [weak self] in self?.panel.performClose(nil) }
+    store.closeImmediate = { [weak self] in self?.closeWithoutAnimation() }
     store.show = { [weak self] in self?.open() }
+    store.appearanceChanged = { [weak self] in self?.updateStatusButton() }
     store.start()
+    updateStatusButton()
     installScroll()
     if !store.trusted || store.layout.order.isEmpty {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.open() }
@@ -48,6 +51,7 @@ import SwiftUI
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
     store.setEnabled(false)
+    store.managerTab = .apps
     store.editing = true
     open()
     return false
@@ -58,14 +62,31 @@ import SwiftUI
     {
       panel.performClose(nil)
       let menu = NSMenu()
-      let commands: [(String, Selector)] = [
-        ("管理图标…", #selector(manage)),
-        ("全部显示", #selector(restore)), ("退出 FoldBar", #selector(quit)),
-      ]
-      for (text, action) in commands {
-        let option = menu.addItem(withTitle: text, action: action, keyEquivalent: "")
-        option.target = self
+      let styleTitle = store.appearance.panelStyle == .grid ? "切换为横条模式" : "切换为网格模式"
+      let styleItem = menu.addItem(
+        withTitle: styleTitle, action: #selector(toggleStyle), keyEquivalent: "")
+      styleItem.target = self
+      menu.addItem(.separator())
+      let manageItem = menu.addItem(
+        withTitle: "管理图标…", action: #selector(manage), keyEquivalent: "")
+      manageItem.target = self
+      let appearanceItem = menu.addItem(
+        withTitle: "外观设置…", action: #selector(openAppearance), keyEquivalent: "")
+      appearanceItem.target = self
+      menu.addItem(.separator())
+      if store.enabled {
+        let restoreItem = menu.addItem(
+          withTitle: "全部显示", action: #selector(restore), keyEquivalent: "")
+        restoreItem.target = self
+      } else {
+        let enableItem = menu.addItem(
+          withTitle: "开启收纳", action: #selector(enableHiding), keyEquivalent: "")
+        enableItem.target = self
+        enableItem.isEnabled = store.canEnable
       }
+      let quitItem = menu.addItem(
+        withTitle: "退出 FoldBar", action: #selector(quit), keyEquivalent: "")
+      quitItem.target = self
       if let button = item.button {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
       }
@@ -76,17 +97,61 @@ import SwiftUI
       open()
     }
   }
+  @objc private func toggleStyle() {
+    store.setPanelStyle(store.appearance.panelStyle == .grid ? .bar : .grid)
+  }
   @objc private func manage() {
+    store.managerTab = .apps
     store.editing = true
     open()
   }
+  @objc private func openAppearance() {
+    store.managerTab = .appearance
+    store.editing = true
+    open()
+  }
+  @objc private func enableHiding() { store.setEnabled(true) }
   @objc private func restore() { store.setEnabled(false) }
   @objc private func quit() { NSApp.terminate(nil) }
+  private func updateStatusButton() {
+    guard let button = item?.button else { return }
+    panel.animates = store.appearance.animateTransitions
+    let isOpen = panel.isShown
+    let isActive = store.active
+    let count = store.hiddenCount
+    let symbolName = store.appearance.menuBarIcon.symbolName(isOpen: isOpen, isActive: isActive)
+    let config = NSImage.SymbolConfiguration(
+      pointSize: 13.5, weight: isActive ? .semibold : .regular)
+    let image =
+      NSImage(systemSymbolName: symbolName, accessibilityDescription: "FoldBar")?
+      .withSymbolConfiguration(config)
+      ?? NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "FoldBar")
+    image?.isTemplate = true
+    let title = store.appearance.statusItemTitle(active: isActive, hiddenCount: count)
+    item.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
+    button.image = image
+    button.title = title
+    button.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+    button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+    button.toolTip = store.appearance.statusItemTooltip(
+      enabled: store.enabled, active: isActive, hiddenCount: count)
+  }
+  private func closeWithoutAnimation() {
+    guard panel.isShown else { return }
+    let previous = panel.animates
+    panel.animates = false
+    panel.performClose(nil)
+    panel.animates = previous
+  }
   func open() {
     guard let b = item.button else { return }
+    let visibleWidth = b.window?.screen?.visibleFrame.width ?? 600
+    store.barMaxWidth = min(560, max(280, visibleWidth - 48))
+    panel.animates = store.appearance.animateTransitions
     store.refresh()
     if panel.isShown { return }
     panel.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+    updateStatusButton()
     panel.contentViewController?.view.window?.makeKey()
     lastTouch = Date()
     idle?.invalidate()
@@ -118,12 +183,15 @@ import SwiftUI
   }
   func popoverDidClose(_ notification: Notification) {
     lastDismiss = Date()
+    store.hoveredTileID = nil
+    store.hoveredRowID = nil
     idle?.invalidate()
     idle = nil
     if let events {
       NSEvent.removeMonitor(events)
       self.events = nil
     }
+    updateStatusButton()
   }
   private func installScroll() {
     if let globalScroll {

@@ -6,7 +6,7 @@ mkdir -p .build "$cache"
 xcrun clang -fobjc-arc -Wall -fmodules-cache-path="$cache" -mmacosx-version-min=27.0 -c Sources/Visibility.m -o .build/Visibility.o
 args=(-swift-version 5 -module-cache-path "$cache" -target arm64-apple-macosx27.0 -import-objc-header Sources/Visibility.h .build/Visibility.o)
 if [[ "${1:-}" == test ]]; then
-    xcrun swiftc "${args[@]}" Sources/Policy.swift Tests/Tests.swift -o .build/tests
+    xcrun swiftc "${args[@]}" Sources/Policy.swift Sources/Appearance.swift Tests/Tests.swift -o .build/tests
     .build/tests
     exit 0
 fi

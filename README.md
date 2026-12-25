@@ -2,7 +2,7 @@
 
 macOS 27 · Apple Silicon · SwiftUI + AppKit · MIT
 
-点击菜单栏的下箭头，以四列网格访问选中的第三方菜单栏图标。应用图标来自本机，底下有名称。拖动系统菜单栏或切换前台应用不会改变面板的排序。只管理启动中的第三方菜单栏应用，同一应用的多个图标一起收纳。
+点击菜单栏图标，以网格或横向悬浮条（横条模式）访问选中的第三方菜单栏图标。应用图标来自本机，支持调整列数、图标大小、横条应用名称、菜单栏图标样式与收纳数量角标，并提供平滑展开与切换动画。拖动系统菜单栏或切换前台应用不会改变面板的排序。只管理启动中的第三方菜单栏应用，同一应用的多个图标一起收纳。
 
 ## 第一次使用
 
@@ -17,9 +17,12 @@ macOS 27 · Apple Silicon · SwiftUI + AppKit · MIT
 需要 macOS 27、Apple Silicon 及 Xcode 27 或其命令行工具。进入本目录运行以下命令。
 
     make check
+    make install
+    make run
+    make clean
     open -R .build/FoldBar.app
 
-第一条运行测试、编译并检查签名，第二条在 Finder 中定位应用。退出旧副本后把新应用放入 /Applications。make icon 可以从 Scripts/Icon.swift 再生成图标。默认使用本地临时签名，没有 Apple 公证。若收到下载来源警告，建议审核并在本机编译，无需关闭 Gatekeeper。重新编译后可能需要在辅助功能中移除旧副本并重新选择。可通过 SIGN_IDENTITY 传入自己的签名身份。
+第一条运行测试、编译并检查签名，`make install` 会安全替换 `/Applications/FoldBar.app` 并启动，`make run` 直接运行 `.build/FoldBar.app` 预览，`make clean` 清理构建产物，最后一条在 Finder 中定位应用。退出旧副本后把新应用放入 /Applications（或直接运行 `make install`）。make icon 可以从 Scripts/Icon.swift 再生成图标。默认使用本地临时签名，没有 Apple 公证。若收到下载来源警告，建议审核并在本机编译，无需关闭 Gatekeeper。重新编译后可能需要在辅助功能中移除旧副本并重新选择。可通过 SIGN_IDENTITY 传入自己的签名身份。
 
 ## 权限和数据
 
