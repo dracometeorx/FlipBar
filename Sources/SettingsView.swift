@@ -354,26 +354,36 @@ struct SettingsView: View {
     .buttonStyle(.plain)
   }
 
-  // MARK: - Icons
+  // MARK: - Icons (Multi-Page Classification & Ordering)
 
   private var iconsSection: some View {
     let query = store.settingsSearchText
-    let pickedAll = store.layout.order
-    let pickedFiltered = pickedAll.filter { id in
-      let name = store.entries.first { $0.bundle == id }?.name ?? id
-      return IconFilter.matches(name: name, bundle: id, query: query)
-    }
-    let availableAll = store.entries.reduce(into: [String]()) { ids, entry in
-      if !ids.contains(entry.bundle) && !pickedAll.contains(entry.bundle) {
-        ids.append(entry.bundle)
-      }
-    }
-    let availableFiltered = availableAll.filter { id in
+    let currentBucket = store.selectedBucket
+    let bucketApps = store.layout.apps(in: currentBucket)
+    let bucketFiltered = bucketApps.filter { id in
       let name = store.entries.first { $0.bundle == id }?.name ?? id
       return IconFilter.matches(name: name, bundle: id, query: query)
     }
 
-    return VStack(alignment: .leading, spacing: 16) {
+    let explicitAll = store.layout.allExplicitIDs()
+    let runningUnique = store.entries.reduce(into: [String]()) { ids, entry in
+      if !ids.contains(entry.bundle) { ids.append(entry.bundle) }
+    }
+    let implicitPage1 = runningUnique.filter { !explicitAll.contains($0) }
+    let implicitPage1Filtered = implicitPage1.filter { id in
+      let name = store.entries.first { $0.bundle == id }?.name ?? id
+      return IconFilter.matches(name: name, bundle: id, query: query)
+    }
+
+    let outsideCurrentBucket = runningUnique.filter { id in
+      !bucketApps.contains(id) && !(currentBucket == .page(0) && !explicitAll.contains(id))
+    }
+    let outsideFiltered = outsideCurrentBucket.filter { id in
+      let name = store.entries.first { $0.bundle == id }?.name ?? id
+      return IconFilter.matches(name: name, bundle: id, query: query)
+    }
+
+    return VStack(alignment: .leading, spacing: 14) {
       if !store.trusted {
         settingsCard {
           HStack(spacing: 12) {
@@ -383,7 +393,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 3) {
               Text("需要辅助功能权限")
                 .font(.headline)
-              Text("授权后 FoldBar 才能扫描并管理第三方菜单栏应用图标。")
+              Text("授权后 FoldBar 才能扫描、分类并排序第三方菜单栏应用图标。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             }
@@ -397,65 +407,157 @@ struct SettingsView: View {
       }
 
       HStack(spacing: 8) {
-        Image(systemName: "magnifyingglass")
-          .foregroundStyle(.secondary)
-        TextField("搜索应用名称或 Bundle ID…", text: $store.settingsSearchText)
-          .textFieldStyle(.plain)
-        if !query.isEmpty {
-          Button {
-            store.settingsSearchText = ""
-          } label: {
-            Image(systemName: "xmark.circle.fill")
-              .foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+          Image(systemName: "magnifyingglass")
+            .foregroundStyle(.secondary)
+          TextField("搜索应用名称或 Bundle ID…", text: $store.settingsSearchText)
+            .textFieldStyle(.plain)
+          if !query.isEmpty {
+            Button {
+              store.settingsSearchText = ""
+            } label: {
+              Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
           }
-          .buttonStyle(.plain)
         }
-      }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
-      .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
-          .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-      )
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+          Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+        )
 
-      VStack(alignment: .leading, spacing: 8) {
-        sectionTitle("已收纳应用（\(pickedAll.count)）")
-        settingsCard {
-          if pickedFiltered.isEmpty {
-            Text(pickedAll.isEmpty ? "还没有添加收纳应用，从下方列表中点击「添加」即可。" : "没有匹配当前搜索的已收纳应用。")
-              .font(.callout)
-              .foregroundStyle(.secondary)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(.vertical, 6)
-          } else {
-            VStack(spacing: 2) {
-              ForEach(Array(pickedFiltered.enumerated()), id: \.element) { offset, id in
-                let rank = (pickedAll.firstIndex(of: id) ?? offset) + 1
-                iconManageRow(
-                  id: id,
-                  selected: true,
-                  rank: rank,
-                  canMoveUp: pickedAll.first != id,
-                  canMoveDown: pickedAll.last != id
-                )
-                if offset < pickedFiltered.count - 1 {
-                  Divider().padding(.leading, 40)
+        Button {
+          store.addPage()
+        } label: {
+          Label("新建页面", systemImage: "plus")
+        }
+        .controlSize(.regular)
+      }
+
+      // Bucket selector bar
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 6) {
+          bucketTabPill(
+            bucket: .alwaysVisible,
+            title: "常驻（右侧）",
+            symbol: "pin.fill",
+            count: store.layout.alwaysVisible.count,
+            isLivePage: false
+          )
+          ForEach(Array(store.layout.pages.enumerated()), id: \.element.id) { idx, page in
+            let extraCount = idx == 0 ? implicitPage1.count : 0
+            bucketTabPill(
+              bucket: .page(idx),
+              title: page.name,
+              symbol: "rectangle.stack",
+              count: page.apps.count + extraCount,
+              isLivePage: store.enabled && store.activePageIndex == idx
+            )
+          }
+          bucketTabPill(
+            bucket: .alwaysHidden,
+            title: "始终隐藏",
+            symbol: "eye.slash.fill",
+            count: store.layout.alwaysHidden.count,
+            isLivePage: false
+          )
+        }
+        .padding(.vertical, 2)
+      }
+
+      // Selected bucket detail & actions
+      settingsCard {
+        VStack(alignment: .leading, spacing: 10) {
+          HStack(spacing: 8) {
+            Text(bucketTitle(currentBucket))
+              .font(.system(size: 14.5, weight: .semibold))
+            Spacer()
+            if case .page(let idx) = currentBucket {
+              if store.renamingPageIndex == idx {
+                TextField("页面名称", text: $store.pageNameDraft)
+                  .textFieldStyle(.roundedBorder)
+                  .frame(width: 120)
+                Button("保存") {
+                  store.renamePage(at: idx, to: store.pageNameDraft)
+                }
+                .controlSize(.small)
+                .buttonStyle(.borderedProminent)
+                Button("取消") {
+                  store.renamingPageIndex = nil
+                }
+                .controlSize(.small)
+              } else {
+                Button("重命名") {
+                  store.renamingPageIndex = idx
+                  store.pageNameDraft = store.layout.pages[idx].name
+                }
+                .controlSize(.small)
+                if store.layout.pages.count > 2 {
+                  Button("删除页面") {
+                    store.removePage(at: idx)
+                  }
+                  .controlSize(.small)
+                  .foregroundStyle(.red)
                 }
               }
             }
           }
-        }
-      }
 
-      VStack(alignment: .leading, spacing: 8) {
-        sectionTitle("未收纳的运行中菜单栏应用（\(availableAll.count)）")
-        settingsCard {
-          if availableFiltered.isEmpty {
+          Text(bucketDescription(currentBucket))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+          if canShowReorderButton(for: currentBucket) {
+            HStack(spacing: 8) {
+              Button {
+                let targetPage: Int
+                if case .page(let idx) = currentBucket {
+                  targetPage = idx
+                } else {
+                  targetPage = store.activePageIndex
+                }
+                store.applyMenuBarOrder(forPage: targetPage)
+              } label: {
+                Label(
+                  currentBucket == .alwaysVisible ? "应用常驻排序到菜单栏" : "应用本页排序到菜单栏",
+                  systemImage: "arrow.left.arrow.right"
+                )
+              }
+              .controlSize(.small)
+              .buttonStyle(.borderedProminent)
+              .disabled(store.reordering || !store.enabled || !store.canEnable || !store.trusted)
+
+              if store.reordering {
+                ProgressView().controlSize(.mini)
+              }
+
+              if let note = store.reorderMessage {
+                Text(note)
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                  .lineLimit(2)
+              } else if !store.enabled {
+                Text("开启收纳后即可执行排序")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+            }
+          }
+
+          Divider()
+
+          if bucketFiltered.isEmpty {
             Text(
-              store.scanning
-                ? "正在扫描运行中的菜单栏应用…"
-                : (availableAll.isEmpty ? "没有其他可添加的第三方菜单栏应用。" : "没有匹配当前搜索的应用。")
+              bucketApps.isEmpty
+                ? "此分组暂时没有应用，可从下方列表快速添加或通过右侧菜单移入。"
+                : "没有匹配当前搜索的应用。"
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -463,15 +565,40 @@ struct SettingsView: View {
             .padding(.vertical, 6)
           } else {
             VStack(spacing: 2) {
-              ForEach(Array(availableFiltered.enumerated()), id: \.element) { offset, id in
-                iconManageRow(
+              ForEach(Array(bucketFiltered.enumerated()), id: \.element) { offset, id in
+                let rank = (bucketApps.firstIndex(of: id) ?? offset) + 1
+                bucketAppRow(
                   id: id,
-                  selected: false,
+                  bucket: currentBucket,
+                  rank: rank,
+                  canMoveUp: bucketApps.first != id,
+                  canMoveDown: bucketApps.last != id,
+                  isImplicitDefault: false
+                )
+                if offset < bucketFiltered.count - 1 {
+                  Divider().padding(.leading, 48)
+                }
+              }
+            }
+          }
+
+          if currentBucket == .page(0) && !implicitPage1Filtered.isEmpty {
+            Divider().padding(.top, 4)
+            Text("未手动分类的运行中应用（默认显示在第 1 页，点击「加入排序」可固定位置）")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .padding(.top, 2)
+            VStack(spacing: 2) {
+              ForEach(Array(implicitPage1Filtered.enumerated()), id: \.element) { offset, id in
+                bucketAppRow(
+                  id: id,
+                  bucket: .page(0),
                   rank: nil,
                   canMoveUp: false,
-                  canMoveDown: false
+                  canMoveDown: false,
+                  isImplicitDefault: true
                 )
-                if offset < availableFiltered.count - 1 {
+                if offset < implicitPage1Filtered.count - 1 {
                   Divider().padding(.leading, 40)
                 }
               }
@@ -480,19 +607,123 @@ struct SettingsView: View {
         }
       }
 
-      Text("提示：同一应用的多个菜单栏图标目前按应用分组收纳，下一步将支持每一页的独立排序与「常驻 / 收纳 / 始终隐藏」三档分类。")
+      if !outsideFiltered.isEmpty || (query.isEmpty && !outsideCurrentBucket.isEmpty) {
+        VStack(alignment: .leading, spacing: 8) {
+          sectionTitle("快速移入「\(bucketShortTitle(currentBucket))」（\(outsideFiltered.count)）")
+          settingsCard {
+            VStack(spacing: 2) {
+              ForEach(Array(outsideFiltered.enumerated()), id: \.element) { offset, id in
+                quickAssignRow(id: id, targetBucket: currentBucket)
+                if offset < outsideFiltered.count - 1 {
+                  Divider().padding(.leading, 40)
+                }
+              }
+            }
+          }
+        }
+      }
+
+      Text("排序说明：执行「应用排序到菜单栏」时 FoldBar 会模拟原生 ⌘ + 拖动，常驻图标统一固定在菜单栏右侧，完成后自动恢复鼠标位置。")
         .font(.caption)
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
     }
   }
 
-  private func iconManageRow(
+  private func canShowReorderButton(for bucket: IconBucket) -> Bool {
+    switch bucket {
+    case .alwaysVisible, .page: return true
+    case .alwaysHidden: return false
+    }
+  }
+
+  private func bucketTitle(_ bucket: IconBucket) -> String {
+    switch bucket {
+    case .alwaysVisible: "常驻（固定右侧）"
+    case .page(let idx):
+      store.layout.pages.indices.contains(idx) ? store.layout.pages[idx].name : "第 \(idx + 1) 页"
+    case .alwaysHidden: "始终隐藏"
+    }
+  }
+
+  private func bucketShortTitle(_ bucket: IconBucket) -> String {
+    switch bucket {
+    case .alwaysVisible: "常驻"
+    case .page(let idx):
+      store.layout.pages.indices.contains(idx) ? store.layout.pages[idx].name : "第 \(idx + 1) 页"
+    case .alwaysHidden: "始终隐藏"
+    }
+  }
+
+  private func bucketDescription(_ bucket: IconBucket) -> String {
+    switch bucket {
+    case .alwaysVisible:
+      return "每一页都会显示，并统一固定在菜单栏右侧（列表从上到下对应从左到右）。"
+    case .page(0):
+      return "默认显示的页面，闲置后自动回到这里。列表顺序从上到下对应菜单栏从左到右，常驻图标紧接在其右侧。"
+    case .page(let idx):
+      let name = store.layout.pages.indices.contains(idx) ? store.layout.pages[idx].name : "该页"
+      return "翻页到「\(name)」时显示（连同常驻图标）。列表从上到下对应从左到右。"
+    case .alwaysHidden:
+      return "常规翻页的每一页都不显示，仅在点击「全部显示」时才会出现在菜单栏。"
+    }
+  }
+
+  private func bucketTabPill(
+    bucket: IconBucket,
+    title: String,
+    symbol: String,
+    count: Int,
+    isLivePage: Bool
+  ) -> some View {
+    let selected = store.selectedBucket == bucket
+    return Button {
+      store.selectedBucket = bucket
+      store.renamingPageIndex = nil
+    } label: {
+      HStack(spacing: 5) {
+        if isLivePage {
+          Circle().fill(Color.green).frame(width: 6, height: 6)
+        }
+        Image(systemName: symbol)
+          .font(.system(size: 11, weight: .medium))
+        Text(title)
+          .font(.system(size: 12, weight: selected ? .semibold : .regular))
+        Text("\(count)")
+          .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+          .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+          .padding(.horizontal, 5)
+          .padding(.vertical, 1)
+          .background(
+            selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06),
+            in: Capsule()
+          )
+      }
+      .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(0.82))
+      .padding(.horizontal, 10)
+      .padding(.vertical, 6)
+      .background(
+        selected ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.04),
+        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .strokeBorder(
+            selected ? Color.accentColor : Color.primary.opacity(0.08),
+            lineWidth: selected ? 1.25 : 0.75
+          )
+      )
+    }
+    .buttonStyle(.plain)
+  }
+
+  private func bucketAppRow(
     id: String,
-    selected: Bool,
+    bucket: IconBucket,
     rank: Int?,
     canMoveUp: Bool,
-    canMoveDown: Bool
+    canMoveDown: Bool,
+    isImplicitDefault: Bool
   ) -> some View {
     let entry = store.entries.first { $0.bundle == id }
     let count = store.itemCount(for: id)
@@ -517,6 +748,9 @@ struct SettingsView: View {
           } else if count > 1 {
             badgePill("\(count) 个图标", color: .blue)
           }
+          if isImplicitDefault {
+            badgePill("默认", color: .secondary)
+          }
         }
         Text(id)
           .font(.system(size: 10.5))
@@ -525,44 +759,31 @@ struct SettingsView: View {
           .truncationMode(.middle)
       }
       Spacer()
-      if selected {
+      if isImplicitDefault {
+        Button("加入排序") {
+          store.assign(id, to: .page(0))
+        }
+        .controlSize(.small)
+      } else {
         Button {
-          store.move(id, -1)
+          store.move(id, in: bucket, by: -1)
         } label: {
           Image(systemName: "chevron.up")
         }
         .buttonStyle(.borderless)
         .disabled(!canMoveUp)
-        .help("上移")
+        .help("向左/上移")
 
         Button {
-          store.move(id, 1)
+          store.move(id, in: bucket, by: 1)
         } label: {
           Image(systemName: "chevron.down")
         }
         .buttonStyle(.borderless)
         .disabled(!canMoveDown)
-        .help("下移")
-
-        Button {
-          store.toggle(id)
-        } label: {
-          Image(systemName: "minus.circle")
-            .font(.system(size: 15))
-            .foregroundStyle(.secondary)
-        }
-        .buttonStyle(.borderless)
-        .help("移出收纳")
-      } else {
-        Button {
-          store.toggle(id)
-        } label: {
-          Label("添加", systemImage: "plus.circle.fill")
-            .font(.callout.weight(.medium))
-        }
-        .buttonStyle(.borderless)
-        .foregroundStyle(Color.accentColor)
+        .help("向右/下移")
       }
+      bucketSwitcherMenu(id: id, current: bucket)
     }
     .padding(.horizontal, 8)
     .padding(.vertical, 6)
@@ -577,6 +798,93 @@ struct SettingsView: View {
         store.hoveredRowID = nil
       }
     }
+  }
+
+  private func quickAssignRow(id: String, targetBucket: IconBucket) -> some View {
+    let entry = store.entries.first { $0.bundle == id }
+    let existingBucket = store.layout.bucket(of: id)
+    let isHovered = store.hoveredRowID == "q-\(id)"
+
+    return HStack(spacing: 10) {
+      AppImage(pid: entry?.pid ?? -1, size: 22)
+      VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: 6) {
+          Text(entry?.name ?? id)
+            .font(.system(size: 13, weight: .medium))
+            .lineLimit(1)
+            .truncationMode(.middle)
+          badgePill(bucketShortTitle(existingBucket), color: .secondary)
+        }
+        Text(id)
+          .font(.system(size: 10.5))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .truncationMode(.middle)
+      }
+      Spacer()
+      Button {
+        store.assign(id, to: targetBucket)
+      } label: {
+        Label("移入", systemImage: "plus.circle.fill")
+          .font(.callout.weight(.medium))
+      }
+      .buttonStyle(.borderless)
+      .foregroundStyle(Color.accentColor)
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 5)
+    .background(
+      isHovered ? Color.primary.opacity(0.055) : Color.clear,
+      in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+    )
+    .onHover { inside in
+      if inside {
+        store.hoveredRowID = "q-\(id)"
+      } else if store.hoveredRowID == "q-\(id)" {
+        store.hoveredRowID = nil
+      }
+    }
+  }
+
+  private func bucketSwitcherMenu(id: String, current: IconBucket) -> some View {
+    Menu {
+      Button {
+        store.assign(id, to: .alwaysVisible)
+      } label: {
+        if current == .alwaysVisible {
+          Label("常驻（右侧）", systemImage: "checkmark")
+        } else {
+          Text("常驻（右侧）")
+        }
+      }
+      Divider()
+      ForEach(Array(store.layout.pages.enumerated()), id: \.element.id) { idx, page in
+        Button {
+          store.assign(id, to: .page(idx))
+        } label: {
+          if current == .page(idx) {
+            Label(page.name, systemImage: "checkmark")
+          } else {
+            Text(page.name)
+          }
+        }
+      }
+      Divider()
+      Button {
+        store.assign(id, to: .alwaysHidden)
+      } label: {
+        if current == .alwaysHidden {
+          Label("始终隐藏", systemImage: "checkmark")
+        } else {
+          Text("始终隐藏")
+        }
+      }
+    } label: {
+      Text("移至")
+        .font(.caption)
+    }
+    .menuStyle(.borderlessButton)
+    .fixedSize()
   }
 
   // MARK: - Appearance

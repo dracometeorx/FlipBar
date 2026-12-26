@@ -101,7 +101,7 @@ import SwiftUI
 
   private func showSettings(_ section: SettingsSection) {
     panel.performClose(nil)
-    if store.swapped { store.setSwapped(false) }
+    if store.swapped && !store.reordering { store.setActivePage(0) }
     settingsWindow.show(section: section)
   }
 
@@ -130,6 +130,17 @@ import SwiftUI
         modeItem.state = store.appearance.panelStyle == style ? .on : .off
       }
       if store.isSwapMode {
+        if store.enabled {
+          menu.addItem(.separator())
+          for (index, page) in store.layout.pages.enumerated() {
+            let pageItem = menu.addItem(
+              withTitle: page.name, action: #selector(jumpToPage(_:)), keyEquivalent: "")
+            pageItem.target = self
+            pageItem.tag = index
+            pageItem.state = store.activePageIndex == index ? .on : .off
+          }
+          menu.addItem(.separator())
+        }
         let panelItem = menu.addItem(
           withTitle: "打开图标面板", action: #selector(openPanelView), keyEquivalent: "")
         panelItem.target = self
@@ -176,6 +187,9 @@ import SwiftUI
     }
   }
 
+  @objc private func jumpToPage(_ sender: NSMenuItem) {
+    store.setActivePage(sender.tag)
+  }
   @objc private func useGridMode() { store.setPanelStyle(.grid) }
   @objc private func useBarMode() { store.setPanelStyle(.bar) }
   @objc private func useSwapMode() { store.setPanelStyle(.swap) }
@@ -240,14 +254,16 @@ import SwiftUI
       ?? NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "FoldBar")
     image?.isTemplate = true
     let title = store.appearance.statusItemTitle(
-      active: isActive, hiddenCount: count, swapped: store.swapped)
+      active: isActive, hiddenCount: count, activePageIndex: store.activePageIndex,
+      pageCount: store.layout.pages.count)
     item.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
     button.image = image
     button.title = title
     button.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
     button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
     button.toolTip = store.appearance.statusItemTooltip(
-      enabled: store.enabled, active: isActive, hiddenCount: count, swapped: store.swapped)
+      enabled: store.enabled, active: isActive, hiddenCount: count,
+      activePageIndex: store.activePageIndex, activePageName: store.activePageName)
     updateFocusStatusItem()
   }
 
@@ -266,15 +282,17 @@ import SwiftUI
       NSEvent.removeMonitor(swapMonitor)
       self.swapMonitor = nil
     }
-    if store.swapped {
+    if store.swapped && !store.reordering {
       swapLastTouch = Date()
       swapIdle = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
         Task { @MainActor in
-          guard let self, self.store.swapped, self.store.autoClose else { return }
+          guard let self, self.store.swapped, !self.store.reordering, self.store.autoClose else {
+            return
+          }
           if Date().timeIntervalSince(self.swapLastTouch) >= 10
             && !self.isPointInMenuBar(NSEvent.mouseLocation)
           {
-            self.store.setSwapped(false)
+            self.store.setActivePage(0)
           }
         }
       }

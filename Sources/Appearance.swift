@@ -174,16 +174,22 @@ struct AppearanceConfig: Equatable {
     iconSize.barTileHeight(showLabel: barShowLabels) + 16
   }
 
-  func statusItemTitle(active: Bool, hiddenCount: Int, swapped: Bool = false) -> String {
-    if swapped { return "" }
+  func statusItemTitle(
+    active: Bool, hiddenCount: Int, activePageIndex: Int = 0, pageCount: Int = 2
+  ) -> String {
+    if activePageIndex > 0 {
+      return pageCount > 2 ? " \(activePageIndex + 1)" : ""
+    }
     return (showCountBadge && active && hiddenCount > 0) ? " \(hiddenCount)" : ""
   }
 
   func statusItemTooltip(
-    enabled: Bool, active: Bool, hiddenCount: Int, swapped: Bool = false
+    enabled: Bool, active: Bool, hiddenCount: Int, activePageIndex: Int = 0,
+    activePageName: String = ""
   ) -> String {
-    if swapped {
-      return "FoldBar · 正在显示收纳页（点击返回常驻页，右键管理）"
+    if activePageIndex > 0 {
+      let label = activePageName.isEmpty ? "第 \(activePageIndex + 1) 页" : activePageName
+      return "FoldBar · 当前：\(label)（点击切换下一页，右键管理）"
     }
     if active && hiddenCount > 0 {
       return "FoldBar · 已收纳 \(hiddenCount) 个图标（点击展开，右键管理）"

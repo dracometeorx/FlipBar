@@ -58,7 +58,7 @@ import Foundation
     let swapAllow = l.allowList(
       running: ["one", "other", "extra", "com.apple.foo"], detected: ["one"], enabled: true,
       trusted: true, conflict: false, installed: true, stickyAllowed: Set(firstAllow),
-      swapped: true)!
+      pageIndex: 1)!
     check(swapAllow.contains("one"))
     check(swapAllow.contains(Layout.own))
     check(swapAllow.contains("com.apple.foo"))
@@ -68,7 +68,98 @@ import Foundation
     check(
       l.allowList(
         running: ["one", "com.apple.foo", Layout.own], detected: ["one"], enabled: true,
-        trusted: true, conflict: false, installed: true, swapped: true) == nil)
+        trusted: true, conflict: false, installed: true, pageIndex: 1) == nil)
+
+    // Multi-page & 4-tier classification tests
+    var ml = Layout(["p2a", "p2b"])
+    check(ml.pages.count == 2)
+    check(ml.pages[1].apps == ["p2a", "p2b"])
+    check(ml.alwaysVisible.isEmpty && ml.alwaysHidden.isEmpty)
+    let p3Idx = ml.addPage(name: "工作页")
+    check(p3Idx == 2 && ml.pages.count == 3 && ml.pages[2].name == "工作页")
+    ml.assign("pin1", to: .alwaysVisible)
+    ml.assign("p1a", to: .page(0))
+    ml.assign("p3a", to: .page(2))
+    ml.assign("ghost", to: .alwaysHidden)
+    // Moving app across buckets keeps uniqueness
+    ml.assign("p2b", to: .page(2))
+    check(!ml.pages[1].apps.contains("p2b") && ml.pages[2].apps.contains("p2b"))
+    check(ml.bucket(of: "pin1") == .alwaysVisible)
+    check(ml.bucket(of: "ghost") == .alwaysHidden)
+    check(ml.bucket(of: "unassigned") == .page(0))
+    check(!ml.isExplicitlyAssigned("unassigned"))
+    // Desired order anchors alwaysVisible on the right
+    check(ml.desiredOrder(forPage: 2) == ["p3a", "p2b", "pin1"])
+    // Allowlist across 3 pages
+    let runAll: Set<String> = ["pin1", "p1a", "unassigned", "p2a", "p3a", "p2b", "ghost", "com.apple.foo"]
+    let detAll = runAll.subtracting(["com.apple.foo"])
+    let page0 = ml.allowList(
+      running: runAll, detected: detAll, enabled: true, trusted: true, conflict: false,
+      installed: true, pageIndex: 0)!
+    check(page0.contains("pin1") && page0.contains("p1a") && page0.contains("unassigned"))
+    check(!page0.contains("p2a") && !page0.contains("p3a") && !page0.contains("ghost"))
+    let page1 = ml.allowList(
+      running: runAll, detected: detAll, enabled: true, trusted: true, conflict: false,
+      installed: true, pageIndex: 1)!
+    check(page1.contains("pin1") && page1.contains("p2a") && page1.contains("com.apple.foo"))
+    check(!page1.contains("p1a") && !page1.contains("unassigned") && !page1.contains("p3a") && !page1.contains("ghost"))
+    let page2 = ml.allowList(
+      running: runAll, detected: detAll, enabled: true, trusted: true, conflict: false,
+      installed: true, pageIndex: 2)!
+    check(page2.contains("pin1") && page2.contains("p3a") && page2.contains("p2b"))
+    check(!page2.contains("p1a") && !page2.contains("p2a") && !page2.contains("ghost"))
+    // Always hidden only shows when enabled == false (allowList == nil)
+    check(
+      ml.allowList(
+        running: runAll, detected: detAll, enabled: false, trusted: true, conflict: false,
+        installed: true, pageIndex: 0) == nil)
+    // Page cycling skips empty/offline secondary pages
+    check(ml.nextActivePageIndex(from: 0, running: runAll, detected: detAll) == 1)
+    check(ml.nextActivePageIndex(from: 1, running: runAll, detected: detAll) == 2)
+    check(ml.nextActivePageIndex(from: 2, running: runAll, detected: detAll) == 0)
+    check(ml.nextActivePageIndex(from: 0, running: ["p3a", "p1a"], detected: ["p3a", "p1a"]) == 2)
+    // Rename & remove page moves orphaned apps back to Page 1 and keeps >= 2 pages
+    ml.renamePage(at: 2, to: "开发页")
+    check(ml.pages[2].name == "开发页")
+    ml.removePage(at: 2)
+    check(ml.pages.count == 2)
+    check(ml.pages[0].apps.contains("p3a") && ml.pages[0].apps.contains("p2b"))
+    ml.removePage(at: 1)
+    check(ml.pages.count == 2)
+
+    // MenuBarReorderPlanner tests
+    let already = [
+      VisibleBarItem(bundle: "A", frame: CGRect(x: 900, y: 4, width: 28, height: 24)),
+      VisibleBarItem(bundle: "B", frame: CGRect(x: 940, y: 4, width: 28, height: 24)),
+      VisibleBarItem(bundle: "Pin", frame: CGRect(x: 980, y: 4, width: 28, height: 24)),
+    ]
+    check(MenuBarReorderPlanner.nextMove(visibleItems: already, desiredOrder: ["A", "B", "Pin"], safeMinX: 825) == nil)
+    let reversed = [
+      VisibleBarItem(bundle: "Pin", frame: CGRect(x: 900, y: 4, width: 28, height: 24)),
+      VisibleBarItem(bundle: "B", frame: CGRect(x: 940, y: 4, width: 28, height: 24)),
+      VisibleBarItem(bundle: "A", frame: CGRect(x: 980, y: 4, width: 28, height: 24)),
+    ]
+    let firstMove = MenuBarReorderPlanner.nextMove(
+      visibleItems: reversed, desiredOrder: ["A", "B", "Pin"], safeMinX: 825)!
+    check(firstMove.bundle == "A")
+    check(firstMove.from.x > firstMove.to.x)
+    // Simulate step-by-step convergence
+    let notchClipped = [
+      VisibleBarItem(bundle: "A", frame: CGRect(x: 700, y: 4, width: 28, height: 24)),
+      VisibleBarItem(bundle: "B", frame: CGRect(x: 900, y: 4, width: 28, height: 24)),
+      VisibleBarItem(bundle: "Pin", frame: CGRect(x: 940, y: 4, width: 28, height: 24)),
+    ]
+    check(
+      MenuBarReorderPlanner.nextMove(
+        visibleItems: notchClipped, desiredOrder: ["A", "B", "Pin"], safeMinX: 825) == nil)
+    let notchWrongOrder = [
+      VisibleBarItem(bundle: "A", frame: CGRect(x: 700, y: 4, width: 28, height: 24)),
+      VisibleBarItem(bundle: "Pin", frame: CGRect(x: 900, y: 4, width: 28, height: 24)),
+      VisibleBarItem(bundle: "B", frame: CGRect(x: 940, y: 4, width: 28, height: 24)),
+    ]
+    let safeMove = MenuBarReorderPlanner.nextMove(
+      visibleItems: notchWrongOrder, desiredOrder: ["A", "B", "Pin"], safeMinX: 825)!
+    check(safeMove.bundle == "B" && safeMove.to.x >= 825)
 
     // Wheel gate tests
     var wheel = WheelGate()
@@ -272,10 +363,15 @@ import Foundation
     check(cfg.statusItemTooltip(enabled: false, active: false, hiddenCount: 0).contains("仅面板模式"))
     check(PanelStyle.swap.title == "翻页")
     cfg.showCountBadge = true
-    check(cfg.statusItemTitle(active: true, hiddenCount: 3, swapped: true).isEmpty)
+    check(cfg.statusItemTitle(active: true, hiddenCount: 3, activePageIndex: 1, pageCount: 2).isEmpty)
     check(
-      cfg.statusItemTooltip(enabled: true, active: true, hiddenCount: 3, swapped: true)
-        .contains("收纳页"))
+      cfg.statusItemTitle(active: true, hiddenCount: 3, activePageIndex: 1, pageCount: 3) == " 2")
+    check(
+      cfg.statusItemTitle(active: true, hiddenCount: 3, activePageIndex: 2, pageCount: 3) == " 3")
+    check(
+      cfg.statusItemTooltip(
+        enabled: true, active: true, hiddenCount: 3, activePageIndex: 1, activePageName: "工作页"
+      ).contains("工作页"))
 
     // SettingsSection & IconFilter tests
     check(SettingsSection.allCases.count == 4)
