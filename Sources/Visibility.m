@@ -56,52 +56,73 @@ static void FBInvalidateQuietly(id<FBLease> lease) {
     if (![FBVisibility available] || ![allowed containsObject:NSBundle.mainBundle.bundleIdentifier]) return NO;
     // Overlap new-before-old: keep _activeLease alive until the replacement activates
     // so hidden menu bar icons never briefly flash back during allowlist refreshes.
-    id<FBLease> stalePending = _pendingLease;
-    _pendingLease = nil;
-    FBInvalidateQuietly(stalePending);
-
+    // Swap and invalidate old directly on the completion callback thread (outside the lock)
+    // to eliminate the multi-frame main-queue hop during overlap.
+    id<FBLease> stalePending = nil;
     id<FBLease> next = nil;
+    NSUInteger gen = 0;
     @try {
         id options = [FBVisibility options:allowed];
         if (!options) return NO;
         next = [[leaseClass alloc] init];
         if (!next) return NO;
-        NSUInteger gen = ++_generation;
-        _pendingLease = next;
+        @synchronized(self) {
+            stalePending = _pendingLease;
+            gen = ++_generation;
+            _pendingLease = next;
+        }
+        FBInvalidateQuietly(stalePending);
         __weak typeof(self) weakSelf = self;
         [next activateWithConfiguration:options completionHandler:^(NSError *error) {
             BOOL ok = error == nil;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                __strong typeof(self) strongSelf = weakSelf;
-                if (!strongSelf || gen != strongSelf->_generation) {
-                    FBInvalidateQuietly(next);
-                    return;
-                }
-                strongSelf->_pendingLease = nil;
-                if (ok) {
-                    id<FBLease> old = strongSelf->_activeLease;
-                    strongSelf->_activeLease = next;
-                    FBInvalidateQuietly(old);
-                    reply(YES);
+            __strong typeof(self) strongSelf = weakSelf;
+            if (!strongSelf) {
+                FBInvalidateQuietly(next);
+                return;
+            }
+            id<FBLease> toInvalidate = nil;
+            BOOL isCurrent = NO;
+            @synchronized(strongSelf) {
+                if (gen != strongSelf->_generation) {
+                    toInvalidate = next;
                 } else {
-                    FBInvalidateQuietly(next);
-                    reply(NO);
+                    isCurrent = YES;
+                    strongSelf->_pendingLease = nil;
+                    if (ok) {
+                        toInvalidate = strongSelf->_activeLease;
+                        strongSelf->_activeLease = next;
+                    } else {
+                        toInvalidate = next;
+                    }
                 }
+            }
+            FBInvalidateQuietly(toInvalidate);
+            if (!isCurrent) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                reply(ok);
             });
         }];
         return YES;
     } @catch (NSException *exception) {
-        FBInvalidateQuietly(next);
-        _pendingLease = nil;
+        id<FBLease> toDrop = nil;
+        @synchronized(self) {
+            if (_pendingLease == next) _pendingLease = nil;
+            toDrop = next;
+        }
+        FBInvalidateQuietly(toDrop);
         return NO;
     }
 }
 - (void)stop {
-    _generation += 1;
-    id<FBLease> pending = _pendingLease;
-    id<FBLease> active = _activeLease;
-    _pendingLease = nil;
-    _activeLease = nil;
+    id<FBLease> pending = nil;
+    id<FBLease> active = nil;
+    @synchronized(self) {
+        _generation += 1;
+        pending = _pendingLease;
+        active = _activeLease;
+        _pendingLease = nil;
+        _activeLease = nil;
+    }
     FBInvalidateQuietly(pending);
     FBInvalidateQuietly(active);
 }
