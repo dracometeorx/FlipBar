@@ -811,6 +811,61 @@ import Foundation
     check(IconFilter.matches(name: "滴答清单", bundle: "com.TickTick.task.mac", query: "ticktick"))
     check(!IconFilter.matches(name: "WeChat", bundle: "com.tencent.xinWeChat", query: "stats"))
 
+    // MenuBarMatting tests
+    let darkBg: [UInt8] = [
+      45, 55, 85, 255,
+      45, 55, 85, 255,
+      45, 55, 85, 255,
+      45, 55, 85, 255,
+    ]
+    let darkComp: [UInt8] = [
+      45, 55, 85, 255,      // matches background -> pure transparent
+      255, 255, 255, 255,   // solid white glyph
+      150, 155, 170, 255,   // anti-aliased white edge
+      200, 120, 60, 255,    // colored icon pixel
+    ]
+    check(MenuBarMatting.backgroundMatchesComposite(composite: darkComp, background: darkBg, pixelCount: 4))
+    let opaqueMismatch: [UInt8] = [
+      240, 240, 240, 255,
+      240, 240, 240, 255,
+      240, 240, 240, 255,
+      240, 240, 240, 255,
+    ]
+    check(!MenuBarMatting.backgroundMatchesComposite(composite: opaqueMismatch, background: darkBg, pixelCount: 4))
+
+    let darkExtracted = MenuBarMatting.extractPremultipliedForeground(
+      composite: darkComp, background: darkBg, pixelCount: 4)
+    check(darkExtracted[0] == 0 && darkExtracted[1] == 0 && darkExtracted[2] == 0 && darkExtracted[3] == 0)
+    for px in 0..<4 {
+      let o = px * 4
+      let a = darkExtracted[o + 3]
+      check(darkExtracted[o] <= a && darkExtracted[o + 1] <= a && darkExtracted[o + 2] <= a)
+      let af = Double(a) / 255.0
+      let rr = Double(darkExtracted[o]) + (1.0 - af) * Double(darkBg[o])
+      let rg = Double(darkExtracted[o + 1]) + (1.0 - af) * Double(darkBg[o + 1])
+      let rb = Double(darkExtracted[o + 2]) + (1.0 - af) * Double(darkBg[o + 2])
+      check(
+        abs(rr - Double(darkComp[o])) <= 1.0
+          && abs(rg - Double(darkComp[o + 1])) <= 1.0
+          && abs(rb - Double(darkComp[o + 2])) <= 1.0)
+    }
+
+    // Dark glyph over light sky background
+    let lightBg: [UInt8] = [230, 235, 240, 255, 230, 235, 240, 255]
+    let lightComp: [UInt8] = [230, 235, 240, 255, 30, 35, 40, 255]
+    let lightExtracted = MenuBarMatting.extractPremultipliedForeground(
+      composite: lightComp, background: lightBg, pixelCount: 2)
+    check(lightExtracted[3] == 0)
+    let la = Double(lightExtracted[7]) / 255.0
+    check(
+      lightExtracted[4] <= lightExtracted[7]
+        && lightExtracted[5] <= lightExtracted[7]
+        && lightExtracted[6] <= lightExtracted[7])
+    check(
+      abs(Double(lightExtracted[4]) + (1.0 - la) * 230.0 - 30.0) <= 1.0
+        && abs(Double(lightExtracted[5]) + (1.0 - la) * 235.0 - 35.0) <= 1.0
+        && abs(Double(lightExtracted[6]) + (1.0 - la) * 240.0 - 40.0) <= 1.0)
+
     print(
       "\(n) checks passed. MenuBarClientCore configuration only (no activation): \(FBVisibility.checkConfiguration())"
     )

@@ -9,7 +9,8 @@ private final class TopOverlayPanel: NSPanel {
   }
 }
 
-private final class RollStageView: NSView {
+private final class TransitionStageView: NSView {
+  let bgLayer = CALayer()
   let oldLayer = CALayer()
   let newLayer = CALayer()
 
@@ -17,8 +18,16 @@ private final class RollStageView: NSView {
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.masksToBounds = true
+    layer?.backgroundColor = NSColor.clear.cgColor
+
+    bgLayer.contentsGravity = .resize
+    bgLayer.zPosition = 0
     oldLayer.contentsGravity = .resize
+    oldLayer.zPosition = 1
     newLayer.contentsGravity = .resize
+    newLayer.zPosition = 2
+
+    layer?.addSublayer(bgLayer)
     layer?.addSublayer(oldLayer)
     layer?.addSublayer(newLayer)
   }
@@ -29,14 +38,13 @@ private final class RollStageView: NSView {
 }
 
 private actor FilterCache {
-  private var filters: [CGDirectDisplayID: SCContentFilter] = [:]
+  private var cachedPairs: [CGDirectDisplayID: (full: SCContentFilter, bg: SCContentFilter?)] = [:]
 
-  func filter(
+  func baseFilters(
     for displayID: CGDirectDisplayID,
-    excludingWindowID: CGWindowID?,
     forceRefresh: Bool = false
-  ) async -> SCContentFilter? {
-    if excludingWindowID == nil, !forceRefresh, let cached = filters[displayID] {
+  ) async -> (full: SCContentFilter, bg: SCContentFilter?)? {
+    if !forceRefresh, let cached = cachedPairs[displayID] {
       return cached
     }
     do {
@@ -45,31 +53,51 @@ private actor FilterCache {
       guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
         return nil
       }
-      if let excludingWindowID {
-        let scWin = content.windows.first(where: { $0.windowID == excludingWindowID })
-        return SCContentFilter(display: display, excludingWindows: scWin.map { [$0] } ?? [])
-      }
-      let filter = SCContentFilter(
+      let full = SCContentFilter(
         display: display, excludingApplications: [], exceptingWindows: [])
-      filters[displayID] = filter
-      return filter
+      let menubarWin =
+        content.windows.first(where: {
+          $0.windowLayer == 24 && $0.title == "Menubar" && $0.frame.intersects(display.frame)
+        })
+        ?? content.windows.first(where: { $0.windowLayer == 24 && $0.title == "Menubar" })
+      let bg = menubarWin.map { SCContentFilter(display: display, excludingWindows: [$0]) }
+      let pair = (full: full, bg: bg)
+      cachedPairs[displayID] = pair
+      return pair
+    } catch {
+      return nil
+    }
+  }
+
+  func filterExcludingOverlay(
+    for displayID: CGDirectDisplayID,
+    overlayWindowID: CGWindowID
+  ) async -> SCContentFilter? {
+    do {
+      let content = try await SCShareableContent.excludingDesktopWindows(
+        false, onScreenWindowsOnly: true)
+      guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+        return nil
+      }
+      let scWin = content.windows.first(where: { $0.windowID == overlayWindowID })
+      return SCContentFilter(display: display, excludingWindows: scWin.map { [$0] } ?? [])
     } catch {
       return nil
     }
   }
 
   func invalidate() {
-    filters.removeAll()
+    cachedPairs.removeAll()
   }
 }
 
 @MainActor final class MenuBarSlideTransition {
   private let panel: TopOverlayPanel
-  private let backdrop = NSVisualEffectView()
-  private let stageView = RollStageView(frame: NSRect(x: 0, y: 0, width: 240, height: 33))
+  private let stageView = TransitionStageView(frame: NSRect(x: 0, y: 0, width: 240, height: 32))
   private let filterCache = FilterCache()
   private var screenObserver: NSObjectProtocol?
   private var captureTask: Task<Void, Never>?
+  private var overlayFilterTask: Task<SCContentFilter?, Never>?
   private var settleWork: DispatchWorkItem?
   private var safetyWork: DispatchWorkItem?
   private var generation: UInt64 = 0
@@ -89,7 +117,7 @@ private actor FilterCache {
 
   init() {
     panel = TopOverlayPanel(
-      contentRect: NSRect(x: 0, y: 0, width: 240, height: 33),
+      contentRect: NSRect(x: 0, y: 0, width: 240, height: 32),
       styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered,
       defer: false
@@ -101,14 +129,7 @@ private actor FilterCache {
     panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 2)
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
     panel.alphaValue = 0
-
-    backdrop.material = .menu
-    backdrop.blendingMode = .behindWindow
-    backdrop.state = .active
-    backdrop.wantsLayer = true
-    backdrop.layer?.masksToBounds = true
-    backdrop.addSubview(stageView)
-    panel.contentView = backdrop
+    panel.contentView = stageView
 
     screenObserver = NotificationCenter.default.addObserver(
       forName: NSApplication.didChangeScreenParametersNotification,
@@ -135,9 +156,11 @@ private actor FilterCache {
     onDissolveStart: @escaping @MainActor () -> Void
   ) {
     captureTask?.cancel()
+    overlayFilterTask?.cancel()
     settleWork?.cancel()
     safetyWork?.cancel()
     captureTask = nil
+    overlayFilterTask = nil
     settleWork = nil
     safetyWork = nil
     generation &+= 1
@@ -147,7 +170,9 @@ private actor FilterCache {
 
     guard animate, Self.screenCaptureGranted(),
       let targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first,
-      let displayID = (targetScreen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+      let displayID =
+        (targetScreen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
+        .uint32Value
     else {
       let changed = performSwap({})
       if changed { onDissolveStart() }
@@ -155,7 +180,7 @@ private actor FilterCache {
     }
 
     let scale = max(1, targetScreen.backingScaleFactor)
-    let barHeight = ceil(max(targetScreen.safeAreaInsets.top, NSStatusBar.system.thickness)) + 1
+    let barHeight = floor(max(targetScreen.safeAreaInsets.top, NSStatusBar.system.thickness))
     let localMinX = floor(
       (targetScreen.auxiliaryTopRightArea?.minX ?? targetScreen.frame.midX)
         - targetScreen.frame.minX
@@ -166,7 +191,7 @@ private actor FilterCache {
     )
     let localMaxX: CGFloat
     if let stationaryRightX {
-      let candidate = floor(stationaryRightX - targetScreen.frame.minX) - 6
+      let candidate = floor(stationaryRightX - targetScreen.frame.minX) - 1
       localMaxX = candidate >= localMinX + 80 ? min(fullMaxX, candidate) : fullMaxX
     } else {
       localMaxX = fullMaxX
@@ -182,12 +207,11 @@ private actor FilterCache {
 
     let cache = self.filterCache
     captureTask = Task { @MainActor [weak self] in
-      // Step A: capture exact 1:1 old page strip.
-      let cgOld = await Self.captureStrip(
+      // Step A: capture exact composite old strip & icon-free background strip in parallel.
+      let (cgOld, cgBg) = await Self.captureInitialStrips(
         displayID: displayID,
         sourceRect: sourceRect,
         scale: scale,
-        excludingWindowID: nil,
         cache: cache
       )
       guard let self, gen == self.generation else { return }
@@ -198,120 +222,190 @@ private actor FilterCache {
         return
       }
 
-      // Step B: mount old snapshot opaquely over the changing region.
+      let oldIcons = cgBg.flatMap { Self.extractTransparentIcons(composite: cgOld, background: $0) }
+      let useTransparentMatting = (oldIcons != nil && cgBg != nil)
+
+      // Step B: mount invisible exact cover over the changing region.
       let localBounds = CGRect(origin: .zero, size: panelFrame.size)
+      let centerX = localBounds.midX
+      let centerY = localBounds.midY
+      let center = CGPoint(x: centerX, y: centerY)
       self.panel.setFrame(panelFrame, display: true)
-      self.backdrop.frame = localBounds
       self.stageView.frame = localBounds
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      self.stageView.oldLayer.removeAllAnimations()
-      self.stageView.newLayer.removeAllAnimations()
-      self.stageView.oldLayer.bounds = localBounds
-      self.stageView.oldLayer.position = CGPoint(x: localBounds.midX, y: localBounds.midY)
-      self.stageView.oldLayer.contentsScale = scale
-      self.stageView.oldLayer.contents = cgOld
-      self.stageView.oldLayer.opacity = 1.0
-      self.stageView.newLayer.contents = nil
-      self.stageView.newLayer.opacity = 0.0
+      for layer in [self.stageView.bgLayer, self.stageView.oldLayer, self.stageView.newLayer] {
+        layer.removeAllAnimations()
+        layer.bounds = localBounds
+        layer.position = center
+        layer.contentsScale = scale
+      }
+      if useTransparentMatting {
+        self.stageView.bgLayer.zPosition = 0
+        self.stageView.bgLayer.contents = cgBg
+        self.stageView.bgLayer.opacity = 1.0
+
+        self.stageView.oldLayer.zPosition = 1
+        self.stageView.oldLayer.contents = oldIcons
+        self.stageView.oldLayer.opacity = 1.0
+
+        self.stageView.newLayer.zPosition = 2
+        self.stageView.newLayer.contents = nil
+        self.stageView.newLayer.opacity = 0.0
+      } else {
+        self.stageView.bgLayer.zPosition = 0
+        self.stageView.bgLayer.contents = nil
+        self.stageView.bgLayer.opacity = 0.0
+
+        self.stageView.newLayer.zPosition = 1
+        self.stageView.newLayer.contents = nil
+        self.stageView.newLayer.opacity = 1.0
+
+        self.stageView.oldLayer.zPosition = 2
+        self.stageView.oldLayer.contents = cgOld
+        self.stageView.oldLayer.opacity = 1.0
+      }
       CATransaction.commit()
       self.panel.alphaValue = 1.0
       self.panel.orderFrontRegardless()
 
-      // Wait one display frame so WindowServer composites old snapshot before mutating assertion.
+      // Wait one frame so WindowServer composites the overlay before mutating assertion.
       try? await Task.sleep(nanoseconds: 16_000_000)
       guard gen == self.generation else { return }
 
-      var rolling = false
-      let beginRoll: @MainActor (UInt64) -> Void = { [weak self] delayNs in
-        guard let self, gen == self.generation, !rolling else { return }
-        rolling = true
+      // Launch overlay exclusion filter lookup in parallel with swap + settle.
+      let overlayWID = CGWindowID(self.panel.windowNumber)
+      let filterTask = Task {
+        await cache.filterExcludingOverlay(for: displayID, overlayWindowID: overlayWID)
+      }
+      self.overlayFilterTask = filterTask
+
+      let drift: CGFloat = (direction >= 0) ? 5.0 : -5.0
+      var fadeOutStartTime: CFAbsoluteTime = 0
+      var revealing = false
+
+      let beginReveal: @MainActor (UInt64) -> Void = { [weak self] delayNs in
+        guard let self, gen == self.generation, !revealing else { return }
+        revealing = true
         self.safetyWork?.cancel()
         self.safetyWork = nil
         let work = DispatchWorkItem { [weak self] in
           guard let self else { return }
           self.captureTask = Task { @MainActor [weak self] in
             guard let self, gen == self.generation else { return }
-            let overlayWID = CGWindowID(self.panel.windowNumber)
-            let cgNew = await Self.captureStrip(
-              displayID: displayID,
-              sourceRect: sourceRect,
-              scale: scale,
-              excludingWindowID: overlayWID,
-              cache: cache
-            )
+            let overlayFilter = await filterTask.value
+            guard gen == self.generation else { return }
+            let cgNew: CGImage?
+            if let overlayFilter {
+              cgNew = await Self.captureStrip(
+                filter: overlayFilter,
+                sourceRect: sourceRect,
+                scale: scale
+              )
+            } else {
+              cgNew = nil
+            }
             guard gen == self.generation else { return }
 
-            onDissolveStart()
+            if useTransparentMatting, let bg = cgBg {
+              let newIcons = cgNew.flatMap {
+                Self.extractTransparentIcons(composite: $0, background: bg)
+              }
+              guard let newIcons else {
+                NSAnimationContext.runAnimationGroup(
+                  { ctx in
+                    ctx.duration = 0.18
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    self.panel.animator().alphaValue = 0
+                  },
+                  completionHandler: { [weak self] in
+                    Task { @MainActor in
+                      guard let self, gen == self.generation else { return }
+                      self.clearOverlay()
+                    }
+                  }
+                )
+                return
+              }
 
-            guard let cgNew else {
-              // Fallback: gentle alpha dissolve if post-swap capture fails.
-              NSAnimationContext.runAnimationGroup(
-                { ctx in
-                  ctx.duration = 0.24
-                  ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                  self.panel.animator().alphaValue = 0
-                },
-                completionHandler: { [weak self] in
+              // Ensure old icons have mostly faded out before new icons emerge.
+              let elapsed = CFAbsoluteTimeGetCurrent() - fadeOutStartTime
+              if elapsed < 0.10 {
+                let remainingNs = UInt64((0.10 - elapsed) * 1_000_000_000.0)
+                try? await Task.sleep(nanoseconds: remainingNs)
+                guard gen == self.generation else { return }
+              }
+
+              // Phase 2: fade new transparent icons in with a subtle micro-glide.
+              CATransaction.begin()
+              CATransaction.setDisableActions(true)
+              self.stageView.newLayer.contents = newIcons
+              self.stageView.newLayer.position = CGPoint(x: centerX, y: centerY)
+              self.stageView.newLayer.opacity = 1.0
+              CATransaction.commit()
+
+              CATransaction.begin()
+              CATransaction.setAnimationDuration(0.18)
+              CATransaction.setAnimationTimingFunction(
+                CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0))
+              CATransaction.setCompletionBlock { [weak self] in
+                Task { @MainActor in
+                  guard let self, gen == self.generation else { return }
+                  self.clearOverlay()
+                }
+              }
+              let newPos = CABasicAnimation(keyPath: "position.y")
+              newPos.fromValue = centerY - drift
+              newPos.toValue = centerY
+              let newAlpha = CABasicAnimation(keyPath: "opacity")
+              newAlpha.fromValue = 0.0
+              newAlpha.toValue = 1.0
+              self.stageView.newLayer.add(newPos, forKey: "glideInPos")
+              self.stageView.newLayer.add(newAlpha, forKey: "fadeInAlpha")
+              CATransaction.commit()
+            } else {
+              // Opaque / fullscreen menu bar fallback: stationary crossfade.
+              onDissolveStart()
+              if let cgNew {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.stageView.newLayer.contents = cgNew
+                self.stageView.newLayer.position = center
+                self.stageView.newLayer.opacity = 1.0
+                self.stageView.oldLayer.opacity = 0.0
+                CATransaction.commit()
+
+                CATransaction.begin()
+                CATransaction.setAnimationDuration(0.24)
+                CATransaction.setAnimationTimingFunction(
+                  CAMediaTimingFunction(name: .easeInEaseOut))
+                CATransaction.setCompletionBlock { [weak self] in
                   Task { @MainActor in
                     guard let self, gen == self.generation else { return }
                     self.clearOverlay()
                   }
                 }
-              )
-              return
-            }
-
-            // Main path: 120Hz directional Vertical Roll + Fade!
-            let h = localBounds.height
-            let centerX = localBounds.midX
-            let centerY = localBounds.midY
-            let dy: CGFloat = (direction >= 0) ? h : -h
-            let timing = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-            let duration: CFTimeInterval = 0.30
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            self.stageView.oldLayer.bounds = localBounds
-            self.stageView.oldLayer.position = CGPoint(x: centerX, y: centerY + dy)
-            self.stageView.oldLayer.opacity = 0.0
-
-            self.stageView.newLayer.bounds = localBounds
-            self.stageView.newLayer.position = CGPoint(x: centerX, y: centerY)
-            self.stageView.newLayer.contentsScale = scale
-            self.stageView.newLayer.contents = cgNew
-            self.stageView.newLayer.opacity = 1.0
-            CATransaction.commit()
-
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(duration)
-            CATransaction.setAnimationTimingFunction(timing)
-            CATransaction.setCompletionBlock { [weak self] in
-              Task { @MainActor in
-                guard let self, gen == self.generation else { return }
-                self.clearOverlay()
+                let oldAlpha = CABasicAnimation(keyPath: "opacity")
+                oldAlpha.fromValue = 1.0
+                oldAlpha.toValue = 0.0
+                self.stageView.oldLayer.add(oldAlpha, forKey: "crossfadeOut")
+                CATransaction.commit()
+              } else {
+                NSAnimationContext.runAnimationGroup(
+                  { ctx in
+                    ctx.duration = 0.20
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    self.panel.animator().alphaValue = 0
+                  },
+                  completionHandler: { [weak self] in
+                    Task { @MainActor in
+                      guard let self, gen == self.generation else { return }
+                      self.clearOverlay()
+                    }
+                  }
+                )
               }
             }
-
-            let oldPos = CABasicAnimation(keyPath: "position.y")
-            oldPos.fromValue = centerY
-            oldPos.toValue = centerY + dy
-            let oldAlpha = CABasicAnimation(keyPath: "opacity")
-            oldAlpha.fromValue = 1.0
-            oldAlpha.toValue = 0.0
-
-            let newPos = CABasicAnimation(keyPath: "position.y")
-            newPos.fromValue = centerY - dy
-            newPos.toValue = centerY
-            let newAlpha = CABasicAnimation(keyPath: "opacity")
-            newAlpha.fromValue = 0.0
-            newAlpha.toValue = 1.0
-
-            self.stageView.oldLayer.add(oldPos, forKey: "rollOutPos")
-            self.stageView.oldLayer.add(oldAlpha, forKey: "rollOutAlpha")
-            self.stageView.newLayer.add(newPos, forKey: "rollInPos")
-            self.stageView.newLayer.add(newAlpha, forKey: "rollInAlpha")
-            CATransaction.commit()
           }
         }
         self.settleWork = work
@@ -323,30 +417,59 @@ private actor FilterCache {
         }
       }
 
-      // Step C: trigger real assertion swap behind our opaque overlay.
+      // Step C: trigger real assertion swap behind the overlay.
       let changed = performSwap {
-        beginRoll(80_000_000)
+        beginReveal(70_000_000)
       }
       if !changed {
+        filterTask.cancel()
         self.hideImmediate()
         return
       }
 
+      if useTransparentMatting {
+        // Trigger HUD & Phase 1 fade-out immediately to hide swap/settle latency.
+        onDissolveStart()
+        fadeOutStartTime = CFAbsoluteTimeGetCurrent()
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.stageView.oldLayer.position = CGPoint(x: centerX, y: centerY + drift)
+        self.stageView.oldLayer.opacity = 0.0
+        CATransaction.commit()
+
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.14)
+        CATransaction.setAnimationTimingFunction(
+          CAMediaTimingFunction(controlPoints: 0.4, 0.0, 0.2, 1.0))
+        let oldPos = CABasicAnimation(keyPath: "position.y")
+        oldPos.fromValue = centerY
+        oldPos.toValue = centerY + drift
+        let oldAlpha = CABasicAnimation(keyPath: "opacity")
+        oldAlpha.fromValue = 1.0
+        oldAlpha.toValue = 0.0
+        self.stageView.oldLayer.add(oldPos, forKey: "glideOutPos")
+        self.stageView.oldLayer.add(oldAlpha, forKey: "fadeOutAlpha")
+        CATransaction.commit()
+      }
+
       let safety = DispatchWorkItem {
         Task { @MainActor in
-          beginRoll(0)
+          beginReveal(0)
         }
       }
       self.safetyWork = safety
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: safety)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.34, execute: safety)
     }
   }
 
   func hideImmediate() {
     captureTask?.cancel()
+    overlayFilterTask?.cancel()
     settleWork?.cancel()
     safetyWork?.cancel()
     captureTask = nil
+    overlayFilterTask = nil
     settleWork = nil
     safetyWork = nil
     generation &+= 1
@@ -358,19 +481,40 @@ private actor FilterCache {
     panel.orderOut(nil)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    stageView.oldLayer.removeAllAnimations()
-    stageView.newLayer.removeAllAnimations()
-    stageView.oldLayer.contents = nil
-    stageView.newLayer.contents = nil
+    for layer in [stageView.bgLayer, stageView.oldLayer, stageView.newLayer] {
+      layer.removeAllAnimations()
+      layer.contents = nil
+    }
     CATransaction.commit()
   }
 
-  private nonisolated static func captureStrip(
+  private nonisolated static func captureInitialStrips(
     displayID: CGDirectDisplayID,
     sourceRect: CGRect,
     scale: CGFloat,
-    excludingWindowID: CGWindowID?,
     cache: FilterCache
+  ) async -> (CGImage?, CGImage?) {
+    for attempt in 0..<2 {
+      guard let pair = await cache.baseFilters(for: displayID, forceRefresh: attempt == 1) else {
+        return (nil, nil)
+      }
+      async let oldTask = captureStrip(filter: pair.full, sourceRect: sourceRect, scale: scale)
+      async let bgTask: CGImage? =
+        pair.bg != nil
+        ? captureStrip(filter: pair.bg!, sourceRect: sourceRect, scale: scale) : nil
+      let (cgOld, cgBg) = await (oldTask, bgTask)
+      if let cgOld {
+        return (cgOld, cgBg)
+      }
+      await cache.invalidate()
+    }
+    return (nil, nil)
+  }
+
+  private nonisolated static func captureStrip(
+    filter: SCContentFilter,
+    sourceRect: CGRect,
+    scale: CGFloat
   ) async -> CGImage? {
     let config = SCStreamConfiguration()
     config.sourceRect = sourceRect
@@ -378,27 +522,104 @@ private actor FilterCache {
     config.height = max(1, Int((sourceRect.height * scale).rounded()))
     config.scalesToFit = false
     config.showsCursor = false
+    do {
+      return try await SCScreenshotManager.captureImage(
+        contentFilter: filter, configuration: config)
+    } catch {
+      return nil
+    }
+  }
 
-    let attempts = excludingWindowID == nil ? 2 : 1
-    for attempt in 0..<attempts {
-      guard
-        let filter = await cache.filter(
-          for: displayID,
-          excludingWindowID: excludingWindowID,
-          forceRefresh: attempt == 1
-        )
-      else {
-        return nil
+  private nonisolated static func extractTransparentIcons(
+    composite: CGImage,
+    background: CGImage
+  ) -> CGImage? {
+    let width = composite.width
+    let height = composite.height
+    guard width > 0, height > 0, background.width == width, background.height == height else {
+      return nil
+    }
+    let pixelCount = width * height
+    let bytesPerRow = width * 4
+    let byteCount = bytesPerRow * height
+    let bitmapInfo =
+      CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+
+    var compBytes = [UInt8](repeating: 0, count: byteCount)
+    var bgBytes = [UInt8](repeating: 0, count: byteCount)
+
+    let fallbackSpace =
+      CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    let candidateSpaces: [CGColorSpace] = {
+      if let cs = composite.colorSpace {
+        return [cs, fallbackSpace]
       }
-      do {
-        return try await SCScreenshotManager.captureImage(
-          contentFilter: filter, configuration: config)
-      } catch {
-        if excludingWindowID == nil {
-          await cache.invalidate()
-        }
+      return [fallbackSpace]
+    }()
+
+    var chosenSpace: CGColorSpace?
+    for space in candidateSpaces {
+      let compOK = compBytes.withUnsafeMutableBytes { ptr -> Bool in
+        guard
+          let ctx = CGContext(
+            data: ptr.baseAddress,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: space,
+            bitmapInfo: bitmapInfo
+          )
+        else { return false }
+        ctx.draw(composite, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return true
+      }
+      let bgOK = bgBytes.withUnsafeMutableBytes { ptr -> Bool in
+        guard
+          let ctx = CGContext(
+            data: ptr.baseAddress,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: space,
+            bitmapInfo: bitmapInfo
+          )
+        else { return false }
+        ctx.draw(background, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return true
+      }
+      if compOK && bgOK {
+        chosenSpace = space
+        break
       }
     }
-    return nil
+
+    guard let colorSpace = chosenSpace else { return nil }
+    guard
+      MenuBarMatting.backgroundMatchesComposite(
+        composite: compBytes, background: bgBytes, pixelCount: pixelCount)
+    else {
+      return nil
+    }
+
+    let outBytes = MenuBarMatting.extractPremultipliedForeground(
+      composite: compBytes, background: bgBytes, pixelCount: pixelCount)
+    guard let provider = CGDataProvider(data: Data(outBytes) as CFData) else {
+      return nil
+    }
+    return CGImage(
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bitsPerPixel: 32,
+      bytesPerRow: bytesPerRow,
+      space: colorSpace,
+      bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+      provider: provider,
+      decode: nil,
+      shouldInterpolate: true,
+      intent: .defaultIntent
+    )
   }
 }

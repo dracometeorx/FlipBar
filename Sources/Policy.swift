@@ -1320,3 +1320,87 @@ enum FocusClassifier {
     return "moon.fill"
   }
 }
+
+enum MenuBarMatting {
+  static func backgroundMatchesComposite(
+    composite: [UInt8],
+    background: [UInt8],
+    pixelCount: Int,
+    tolerance: Int = 4,
+    minMatchingRatio: Double = 0.25
+  ) -> Bool {
+    guard pixelCount > 0, composite.count >= pixelCount * 4, background.count >= pixelCount * 4
+    else {
+      return false
+    }
+    var matching = 0
+    for idx in 0..<pixelCount {
+      let o = idx * 4
+      let dr = abs(Int(composite[o]) - Int(background[o]))
+      let dg = abs(Int(composite[o + 1]) - Int(background[o + 1]))
+      let db = abs(Int(composite[o + 2]) - Int(background[o + 2]))
+      if max(dr, max(dg, db)) <= tolerance {
+        matching += 1
+      }
+    }
+    return Double(matching) / Double(pixelCount) >= minMatchingRatio
+  }
+
+  static func extractPremultipliedForeground(
+    composite: [UInt8],
+    background: [UInt8],
+    pixelCount: Int,
+    noiseThreshold: Int = 2
+  ) -> [UInt8] {
+    var out = [UInt8](repeating: 0, count: max(0, pixelCount) * 4)
+    guard pixelCount > 0, composite.count >= pixelCount * 4, background.count >= pixelCount * 4
+    else {
+      return out
+    }
+    for idx in 0..<pixelCount {
+      let o = idx * 4
+      let cr = Int(composite[o])
+      let cg = Int(composite[o + 1])
+      let cb = Int(composite[o + 2])
+      let br = Int(background[o])
+      let bg = Int(background[o + 1])
+      let bb = Int(background[o + 2])
+      if max(abs(cr - br), max(abs(cg - bg), abs(cb - bb))) <= noiseThreshold {
+        continue
+      }
+      let cR = Double(cr) / 255.0
+      let cG = Double(cg) / 255.0
+      let cB = Double(cb) / 255.0
+      let bR = Double(br) / 255.0
+      let bG = Double(bg) / 255.0
+      let bB = Double(bb) / 255.0
+      var a = 0.0
+      if cR > bR, bR < 1.0 {
+        a = max(a, (cR - bR) / (1.0 - bR))
+      } else if cR < bR, bR > 0.0 {
+        a = max(a, (bR - cR) / bR)
+      }
+      if cG > bG, bG < 1.0 {
+        a = max(a, (cG - bG) / (1.0 - bG))
+      } else if cG < bG, bG > 0.0 {
+        a = max(a, (bG - cG) / bG)
+      }
+      if cB > bB, bB < 1.0 {
+        a = max(a, (cB - bB) / (1.0 - bB))
+      } else if cB < bB, bB > 0.0 {
+        a = max(a, (bB - cB) / bB)
+      }
+      a = min(1.0, max(0.0, a))
+      let invA = 1.0 - a
+      let pR = min(a, max(0.0, cR - invA * bR))
+      let pG = min(a, max(0.0, cG - invA * bG))
+      let pB = min(a, max(0.0, cB - invA * bB))
+      let aByte = min(255, max(0, Int((a * 255.0).rounded())))
+      out[o] = UInt8(min(aByte, max(0, Int((pR * 255.0).rounded()))))
+      out[o + 1] = UInt8(min(aByte, max(0, Int((pG * 255.0).rounded()))))
+      out[o + 2] = UInt8(min(aByte, max(0, Int((pB * 255.0).rounded()))))
+      out[o + 3] = UInt8(aByte)
+    }
+    return out
+  }
+}
