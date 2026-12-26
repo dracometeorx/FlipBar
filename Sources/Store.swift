@@ -33,6 +33,7 @@ import SwiftUI
   @Published var enabled = UserDefaults.standard.bool(forKey: "enabled")
   @Published var scroll = UserDefaults.standard.bool(forKey: "scroll")
   @Published var autoClose = UserDefaults.standard.object(forKey: "autoClose") as? Bool ?? true
+  @Published var swapAutoReturnSeconds: Int
   @Published var settingsSection: SettingsSection = .general
   @Published var settingsSearchText: String = ""
   @Published var selectedBucket: IconBucket = .page(1)
@@ -63,6 +64,9 @@ import SwiftUI
 
   var isSwapMode: Bool { appearance.panelStyle == .swap }
   var swapped: Bool { activePageIndex > 0 }
+  var shouldHideOwnStatusItem: Bool {
+    appearance.hideMenuBarIcon && isSwapMode && scroll && trusted
+  }
   var activePageName: String {
     guard layout.pages.indices.contains(activePageIndex) else { return "第 1 页" }
     return layout.pages[activePageIndex].name
@@ -78,6 +82,13 @@ import SwiftUI
       layout = Layout(d.stringArray(forKey: "order") ?? [])
     }
 
+    if d.object(forKey: "swapAutoReturnSeconds") != nil {
+      swapAutoReturnSeconds = AutoReturnDelay.clamp(d.integer(forKey: "swapAutoReturnSeconds")).rawValue
+    } else {
+      let legacyAutoClose = d.object(forKey: "autoClose") as? Bool ?? true
+      swapAutoReturnSeconds = legacyAutoClose ? AutoReturnDelay.sec5.rawValue : AutoReturnDelay.off.rawValue
+    }
+
     let style = PanelStyle(rawValue: d.string(forKey: "panelStyle") ?? "") ?? .grid
     let storedCols = d.object(forKey: "gridColumns") as? Int ?? 4
     let iconSize = IconSize(rawValue: d.string(forKey: "iconSize") ?? "") ?? .regular
@@ -87,6 +98,7 @@ import SwiftUI
     let animateTransitions = d.object(forKey: "animateTransitions") as? Bool ?? true
     let captureLiveIcons = d.object(forKey: "captureLiveIcons") as? Bool ?? true
     let showFocusProxy = d.object(forKey: "showFocusProxy") as? Bool ?? true
+    let hideMenuBarIcon = d.bool(forKey: "hideMenuBarIcon")
     appearance = AppearanceConfig(
       panelStyle: style,
       gridColumns: AppearanceConfig.clampColumns(storedCols),
@@ -96,7 +108,8 @@ import SwiftUI
       showCountBadge: showCountBadge,
       animateTransitions: animateTransitions,
       captureLiveIcons: captureLiveIcons,
-      showFocusProxy: showFocusProxy
+      showFocusProxy: showFocusProxy,
+      hideMenuBarIcon: hideMenuBarIcon
     )
   }
 
@@ -765,6 +778,27 @@ import SwiftUI
     swapStateChanged()
   }
 
+  @discardableResult
+  func stepPage(by delta: Int) -> Bool {
+    guard enabled && canEnable && isSwapMode else { return false }
+    let next = layout.stepActivePageIndex(
+      from: activePageIndex, by: delta, running: runningIDs(), detected: Set(entries.map(\.bundle)))
+    guard next != activePageIndex else { return false }
+    setActivePage(next)
+    return true
+  }
+
+  func navigablePagePosition() -> (index: Int, count: Int) {
+    var indices = layout.navigablePageIndices(
+      running: runningIDs(), detected: Set(entries.map(\.bundle)))
+    if !indices.contains(activePageIndex) {
+      indices.append(activePageIndex)
+      indices.sort()
+    }
+    let pos = indices.firstIndex(of: activePageIndex) ?? 0
+    return (pos, max(1, indices.count))
+  }
+
   func cycleNextPage() {
     guard enabled && canEnable && isSwapMode else { return }
     let next = layout.nextActivePageIndex(
@@ -853,11 +887,28 @@ import SwiftUI
     scroll = value
     defaults.set(value, forKey: "scroll")
     changeWheel()
+    appearanceChanged()
   }
 
   func setClose(_ value: Bool) {
     autoClose = value
     defaults.set(value, forKey: "autoClose")
+  }
+
+  func setSwapAutoReturnSeconds(_ seconds: Int) {
+    let clamped = AutoReturnDelay.clamp(seconds).rawValue
+    swapAutoReturnSeconds = clamped
+    defaults.set(clamped, forKey: "swapAutoReturnSeconds")
+    swapStateChanged()
+  }
+
+  func setHideMenuBarIcon(_ value: Bool) {
+    appearance.hideMenuBarIcon = value
+    defaults.set(value, forKey: "hideMenuBarIcon")
+    if value && !scroll {
+      setScroll(true)
+    }
+    appearanceChanged()
   }
 
   // MARK: - Hiding Assertion

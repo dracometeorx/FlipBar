@@ -118,6 +118,19 @@ import Foundation
     check(ml.nextActivePageIndex(from: 1, running: runAll, detected: detAll) == 2)
     check(ml.nextActivePageIndex(from: 2, running: runAll, detected: detAll) == 0)
     check(ml.nextActivePageIndex(from: 0, running: ["p3a", "p1a"], detected: ["p3a", "p1a"]) == 2)
+    // Directional clamped paging (scroll down -> next, clamped at last; scroll up -> prev, clamped at 0)
+    check(ml.navigablePageIndices(running: runAll, detected: detAll) == [0, 1, 2])
+    check(ml.stepActivePageIndex(from: 0, by: -1, running: runAll, detected: detAll) == 0)
+    check(ml.stepActivePageIndex(from: 0, by: 1, running: runAll, detected: detAll) == 1)
+    check(ml.stepActivePageIndex(from: 1, by: 1, running: runAll, detected: detAll) == 2)
+    check(ml.stepActivePageIndex(from: 2, by: 1, running: runAll, detected: detAll) == 2)
+    check(ml.stepActivePageIndex(from: 2, by: -1, running: runAll, detected: detAll) == 1)
+    check(ml.stepActivePageIndex(from: 1, by: -1, running: runAll, detected: detAll) == 0)
+    // Skips empty/offline page 1 while clamping at both ends
+    check(ml.navigablePageIndices(running: ["p3a", "p1a"], detected: ["p3a", "p1a"]) == [0, 2])
+    check(ml.stepActivePageIndex(from: 0, by: 1, running: ["p3a", "p1a"], detected: ["p3a", "p1a"]) == 2)
+    check(ml.stepActivePageIndex(from: 2, by: 1, running: ["p3a", "p1a"], detected: ["p3a", "p1a"]) == 2)
+    check(ml.stepActivePageIndex(from: 2, by: -1, running: ["p3a", "p1a"], detected: ["p3a", "p1a"]) == 0)
     // Rename & remove page moves orphaned apps back to Page 1 and keeps >= 2 pages
     ml.renamePage(at: 2, to: "开发页")
     check(ml.pages[2].name == "开发页")
@@ -807,6 +820,14 @@ import Foundation
     check(cfg.statusItemTooltip(enabled: true, active: false, hiddenCount: 3).contains("等待收纳就绪"))
     check(cfg.statusItemTooltip(enabled: false, active: false, hiddenCount: 0).contains("仅面板模式"))
     check(PanelStyle.swap.title == "翻页")
+    cfg.showCountBadge = false
+    check(cfg.statusItemTitle(active: true, hiddenCount: 3, activePageIndex: 1, pageCount: 3).isEmpty)
+    check(AutoReturnDelay.clamp(0) == .off)
+    check(AutoReturnDelay.clamp(3) == .sec3)
+    check(AutoReturnDelay.clamp(5) == .sec5)
+    check(AutoReturnDelay.clamp(10) == .sec10)
+    check(AutoReturnDelay.clamp(15) == .sec15)
+    check(AutoReturnDelay.clamp(99) == .sec5)
     cfg.showCountBadge = true
     check(cfg.statusItemTitle(active: true, hiddenCount: 3, activePageIndex: 1, pageCount: 2).isEmpty)
     check(

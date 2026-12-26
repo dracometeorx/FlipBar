@@ -5,6 +5,7 @@ import SwiftUI
   let store = Store()
   let panel = NSPopover()
   private lazy var settingsWindow = SettingsWindowController(store: store)
+  private let pageHUD = PageFlipHUD()
   private var item: NSStatusItem!
   private var focusItem: NSStatusItem?
   private var wheel = WheelGate()
@@ -101,7 +102,8 @@ import SwiftUI
   }
 
   private func ownStatusItemQuartzFrame() -> CGRect? {
-    guard let rect = item?.button?.window?.frame,
+    guard item?.isVisible != false,
+      let rect = item?.button?.window?.frame,
       let primaryHeight = NSScreen.screens.first?.frame.height
     else { return nil }
     return CGRect(
@@ -120,6 +122,10 @@ import SwiftUI
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
+    if store.shouldHideOwnStatusItem {
+      showSettings(.icons)
+      return false
+    }
     if store.swapped { store.setSwapped(false) }
     store.setEnabled(false)
     showSettings(.icons)
@@ -194,7 +200,21 @@ import SwiftUI
     } else if panel.isShown {
       panel.performClose(nil)
     } else if store.isSwapMode && store.enabled && store.canEnable {
+      let prev = store.activePageIndex
       store.toggleSwap()
+      if store.activePageIndex != prev {
+        let pos = store.navigablePagePosition()
+        pageHUD.show(
+          pageIndex: pos.index,
+          pageCount: pos.count,
+          pageName: store.activePageName,
+          direction: store.activePageIndex > prev ? 1 : -1,
+          boundaryHit: false,
+          animate: store.appearance.animateTransitions,
+          anchorFrame: item.isVisible ? item.button?.window?.frame : nil,
+          screen: item.button?.window?.screen
+        )
+      }
     } else if Date().timeIntervalSince(lastDismiss) > 0.18 {
       open()
     }
@@ -253,8 +273,15 @@ import SwiftUI
   }
 
   private func updateStatusButton() {
-    guard let button = item?.button else { return }
+    guard let item, let button = item.button else { return }
     panel.animates = store.appearance.animateTransitions
+    let hideIcon = store.shouldHideOwnStatusItem
+    item.isVisible = !hideIcon
+    if hideIcon {
+      if panel.isShown { panel.performClose(nil) }
+      updateFocusStatusItem()
+      return
+    }
     let isOpen = panel.isShown || store.swapped
     let isActive = store.active || store.swapped
     let count = store.hiddenCount
@@ -295,14 +322,17 @@ import SwiftUI
       NSEvent.removeMonitor(swapMonitor)
       self.swapMonitor = nil
     }
-    if store.swapped && !store.reordering {
+    if store.swapped && !store.reordering && store.swapAutoReturnSeconds > 0 {
       swapLastTouch = Date()
-      swapIdle = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+      swapIdle = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
         Task { @MainActor in
-          guard let self, self.store.swapped, !self.store.reordering, self.store.autoClose else {
+          guard let self, self.store.swapped, !self.store.reordering,
+            self.store.swapAutoReturnSeconds > 0
+          else {
             return
           }
-          if Date().timeIntervalSince(self.swapLastTouch) >= 10
+          if Date().timeIntervalSince(self.swapLastTouch)
+            >= TimeInterval(self.store.swapAutoReturnSeconds)
             && !self.isPointInMenuBar(NSEvent.mouseLocation)
           {
             self.store.setActivePage(0)
@@ -420,19 +450,44 @@ import SwiftUI
     let hit =
       loc.x >= f.midX
       && loc.y >= f.maxY - max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
+    let dy = Double(event.scrollingDeltaY)
+    let isSwapActive = store.isSwapMode && store.enabled && store.canEnable
+    if isSwapActive {
+      guard abs(dy) >= 0.8 else { return }
+      let direction = dy < 0 ? 1 : -1
+      // On Page 1, scrolling up does nothing silently (no bounce, no cooldown).
+      if hit && store.activePageIndex == 0 && direction < 0 {
+        return
+      }
+      if wheel.accept(
+        time: event.timestamp, delta: dy, onBar: hit,
+        momentum: !event.momentumPhase.isEmpty)
+      {
+        let moved = store.stepPage(by: direction)
+        let pos = store.navigablePagePosition()
+        pageHUD.show(
+          pageIndex: pos.index,
+          pageCount: pos.count,
+          pageName: store.activePageName,
+          direction: direction,
+          boundaryHit: !moved && direction > 0,
+          animate: store.appearance.animateTransitions,
+          anchorFrame: item.isVisible ? item.button?.window?.frame : nil,
+          screen: screen
+        )
+      }
+      return
+    }
     if wheel.accept(
-      time: event.timestamp, delta: Double(event.scrollingDeltaY), onBar: hit,
+      time: event.timestamp, delta: dy, onBar: hit,
       momentum: !event.momentumPhase.isEmpty)
     {
-      if store.isSwapMode && store.enabled && store.canEnable {
-        store.toggleSwap()
-      } else {
-        open()
-      }
+      open()
     }
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    pageHUD.hideImmediate()
     idle?.invalidate()
     liveTimer?.invalidate()
     swapIdle?.invalidate()

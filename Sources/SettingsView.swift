@@ -123,7 +123,7 @@ struct SettingsView: View {
 
   private var statusText: String {
     if !store.trusted { return "需要辅助功能权限" }
-    if store.swapped { return "收纳页" }
+    if store.swapped { return store.activePageName }
     if store.active { return "已收纳 · \(store.hiddenCount)" }
     if store.enabled { return "等待就绪" }
     return "仅面板"
@@ -267,13 +267,34 @@ struct SettingsView: View {
               isOn: Binding(get: { store.scroll }, set: store.setScroll)
             )
             Divider()
-            Toggle(
-              store.isSwapMode ? "闲置 10 秒后自动切回常驻页" : "闲置 15 秒后收起",
-              isOn: Binding(get: { store.autoClose }, set: store.setClose)
-            )
+            if store.isSwapMode {
+              HStack {
+                Text("离开菜单栏后自动回到第 1 页")
+                Spacer()
+                Picker(
+                  "",
+                  selection: Binding(
+                    get: { store.swapAutoReturnSeconds },
+                    set: store.setSwapAutoReturnSeconds
+                  )
+                ) {
+                  ForEach(AutoReturnDelay.allCases, id: \.rawValue) { delay in
+                    Text(delay.title).tag(delay.rawValue)
+                  }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 260)
+              }
+            } else {
+              Toggle(
+                "闲置 15 秒后收起",
+                isOn: Binding(get: { store.autoClose }, set: store.setClose)
+              )
+            }
             Divider()
             Toggle(
-              "平滑展开与切换动画",
+              "平滑翻页提示与切换动画",
               isOn: Binding(
                 get: { store.appearance.animateTransitions }, set: store.setAnimateTransitions)
             )
@@ -409,6 +430,19 @@ struct SettingsView: View {
               isOn: Binding(get: { store.appearance.showCountBadge }, set: store.setShowCountBadge)
             )
             .toggleStyle(.switch)
+            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+              Toggle(
+                "隐藏 FoldBar 自身菜单栏图标（不占栏位，仅滚轮翻页）",
+                isOn: Binding(
+                  get: { store.appearance.hideMenuBarIcon }, set: store.setHideMenuBarIcon)
+              )
+              .toggleStyle(.switch)
+              Text("仅在「菜单栏翻页」模式且开启滚轮翻页时生效；随时可从聚焦搜索（Spotlight）或「应用程序」打开 FoldBar 进入设置。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
           }
         }
       }

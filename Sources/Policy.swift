@@ -988,6 +988,41 @@ struct Layout: Equatable {
     return !live.intersection(tucked).isEmpty
   }
 
+  func navigablePageIndices(running: Set<String>, detected: Set<String>) -> [Int] {
+    guard !pages.isEmpty else { return [] }
+    let live = running.intersection(detected)
+    var indices = [0]
+    for idx in 1..<pages.count where !live.intersection(pages[idx].apps).isEmpty {
+      indices.append(idx)
+    }
+    return indices
+  }
+
+  func stepActivePageIndex(
+    from current: Int, by delta: Int, running: Set<String>, detected: Set<String>
+  ) -> Int {
+    guard !pages.isEmpty, delta != 0 else { return current }
+    let live = running.intersection(detected)
+    let start = pages.indices.contains(current) ? current : 0
+    if delta > 0 {
+      if start + 1 < pages.count {
+        for candidate in (start + 1)..<pages.count
+        where !live.intersection(pages[candidate].apps).isEmpty {
+          return candidate
+        }
+      }
+      return start
+    } else {
+      if start > 0 {
+        for candidate in stride(from: start - 1, through: 0, by: -1)
+        where candidate == 0 || !live.intersection(pages[candidate].apps).isEmpty {
+          return candidate
+        }
+      }
+      return start
+    }
+  }
+
   func nextActivePageIndex(from current: Int, running: Set<String>, detected: Set<String>) -> Int {
     guard !pages.isEmpty else { return 0 }
     let live = running.intersection(detected)
@@ -1118,7 +1153,7 @@ enum MenuBarReorderPlanner {
 struct WheelGate {
   private var last: TimeInterval = -100
   mutating func accept(time: TimeInterval, delta: Double, onBar: Bool, momentum: Bool) -> Bool {
-    guard onBar, !momentum, abs(delta) >= 0.8, time - last > 0.6 else { return false }
+    guard onBar, !momentum, abs(delta) >= 0.8, time - last > 0.42 else { return false }
     last = time
     return true
   }

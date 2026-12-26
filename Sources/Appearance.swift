@@ -121,6 +121,28 @@ enum MenuBarIcon: String, CaseIterable, Equatable {
   }
 }
 
+enum AutoReturnDelay: Int, CaseIterable, Equatable {
+  case off = 0
+  case sec3 = 3
+  case sec5 = 5
+  case sec10 = 10
+  case sec15 = 15
+
+  var title: String {
+    switch self {
+    case .off: "关闭"
+    case .sec3: "3 秒"
+    case .sec5: "5 秒"
+    case .sec10: "10 秒"
+    case .sec15: "15 秒"
+    }
+  }
+
+  static func clamp(_ raw: Int) -> AutoReturnDelay {
+    AutoReturnDelay(rawValue: raw) ?? .sec5
+  }
+}
+
 struct AppearanceConfig: Equatable {
   static let managerWidth: CGFloat = 336
 
@@ -133,6 +155,7 @@ struct AppearanceConfig: Equatable {
   var animateTransitions: Bool = true
   var captureLiveIcons: Bool = true
   var showFocusProxy: Bool = true
+  var hideMenuBarIcon: Bool = false
 
   static func clampColumns(_ value: Int) -> Int {
     min(max(value, 3), 5)
@@ -177,10 +200,11 @@ struct AppearanceConfig: Equatable {
   func statusItemTitle(
     active: Bool, hiddenCount: Int, activePageIndex: Int = 0, pageCount: Int = 2
   ) -> String {
+    guard showCountBadge else { return "" }
     if activePageIndex > 0 {
       return pageCount > 2 ? " \(activePageIndex + 1)" : ""
     }
-    return (showCountBadge && active && hiddenCount > 0) ? " \(hiddenCount)" : ""
+    return (active && hiddenCount > 0) ? " \(hiddenCount)" : ""
   }
 
   func statusItemTooltip(
