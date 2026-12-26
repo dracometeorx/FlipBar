@@ -88,13 +88,16 @@ enum SystemItemInfo {
   }
 
   static func isImmovableAnchor(bundle: String, identifier: String, title: String) -> Bool {
-    guard bundle == "com.apple.controlcenter" || bundle == "com.apple.systemuiserver" else {
+    guard bundle == "com.apple.MenuBarAgent"
+      || bundle == "com.apple.controlcenter"
+      || bundle == "com.apple.systemuiserver"
+    else {
       return false
     }
     let combined = "\(identifier) \(title)".lowercased()
     let anchors = [
-      "bentobox", "control center", "控制中心",
-      "clock", "时钟",
+      "menuextra.controlcenter", "bentobox", "control center", "控制中心",
+      "menuextra.clock", "clock", "时钟",
       "focus", "专注", "勿扰", "donotdisturb", "dnd",
     ]
     return anchors.contains(where: { combined.contains($0) })
@@ -110,7 +113,9 @@ enum SystemItemInfo {
       return ("输入法", "character.textbox")
     }
     let combined = "\(identifier) \(title)".lowercased()
-    if combined.contains("wifi") || combined.contains("wi-fi") || combined.contains("无线局域网") {
+    if combined.contains("wifi") || combined.contains("wi-fi") || combined.contains("wi\u{2011}fi")
+      || combined.contains("无线局域网")
+    {
       return ("Wi-Fi", "wifi")
     }
     if combined.contains("bluetooth") || combined.contains("蓝牙") {
@@ -146,6 +151,22 @@ enum SystemItemInfo {
     }
     if combined.contains("vpn") {
       return ("VPN", "lock.shield")
+    }
+    if combined.contains("spotlight") || combined.contains("聚焦") {
+      return ("聚焦", "magnifyingglass")
+    }
+    if combined.contains("keyboardbrightness") || combined.contains("键盘亮度") {
+      return ("键盘亮度", "light.max")
+    }
+    if combined.contains("accessibility") || combined.contains("辅助功能") {
+      return ("辅助功能", "accessibility")
+    }
+    if combined.contains("hearing") || combined.contains("听觉") {
+      return ("听觉", "ear")
+    }
+    if combined.contains("fastuserswitching") || combined.contains("user") || combined.contains("用户")
+    {
+      return ("用户", "person.crop.circle")
     }
     let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let cleanID = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -499,13 +520,28 @@ struct Layout: Equatable {
       }
     }
 
-    // 3. Append any movable system/own items not yet stored, ordered left-to-right by frame.
+    // 3. Insert any movable system/own items not yet stored according to their live frame.midX.
     if includeSystem {
+      var frameByKey: [String: CGRect] = [:]
+      for item in liveItems {
+        if let f = item.frame {
+          frameByKey[item.key] = f
+        }
+      }
       let sortedSys = liveSystemItems.sorted {
         ($0.frame?.midX ?? 0) < ($1.frame?.midX ?? 0)
       }
       for item in sortedSys where !seen.contains(item.key) {
-        result.append(item.key)
+        if let itemFrame = item.frame,
+          let insertIdx = result.firstIndex(where: { existingKey in
+            guard let existingFrame = frameByKey[existingKey] else { return false }
+            return existingFrame.midX > itemFrame.midX
+          })
+        {
+          result.insert(item.key, at: insertIdx)
+        } else {
+          result.append(item.key)
+        }
         seen.insert(item.key)
       }
     }
@@ -728,7 +764,7 @@ struct Layout: Equatable {
     guard enabled, trusted, !conflict, installed else { return nil }
     let idx = pages.indices.contains(pageIndex) ? pageIndex : 0
     let essentials: Set<String> = [
-      Self.own, "com.apple.controlcenter",
+      Self.own, "com.apple.MenuBarAgent", "com.apple.controlcenter",
       "com.apple.systemuiserver", "com.apple.TextInputMenuAgent",
     ]
     let systemRunning = running.filter { !Self.eligible($0) }

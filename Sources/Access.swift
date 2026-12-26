@@ -76,6 +76,27 @@ enum MenuAccess {
       ? result : nil
   }
 
+  private static func flattenMenuBarItems(_ elements: [AXUIElement], depth: Int = 0) -> [AXUIElement] {
+    var result: [AXUIElement] = []
+    for el in elements {
+      AXUIElementSetMessagingTimeout(el, 0.18)
+      let role = stringValue(el, kAXRoleAttribute)
+      if role == (kAXMenuBarItemRole as String) {
+        result.append(el)
+      } else if depth < 2,
+        role == (kAXGroupRole as String),
+        let sub = read(el, kAXChildrenAttribute) as? [AXUIElement],
+        !sub.isEmpty
+      {
+        let nested = flattenMenuBarItems(sub, depth: depth + 1)
+        result.append(contentsOf: nested.isEmpty ? [el] : nested)
+      } else {
+        result.append(el)
+      }
+    }
+    return result
+  }
+
   private static func children(_ pid: pid_t) -> [AXUIElement] {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.22)
@@ -84,7 +105,8 @@ enum MenuAccess {
     else { return [] }
     let bar = ref as! AXUIElement
     AXUIElementSetMessagingTimeout(bar, 0.22)
-    return read(bar, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    let directChildren = read(bar, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    return flattenMenuBarItems(directChildren)
   }
 
   private static func stringValue(_ item: AXUIElement, _ key: String) -> String {
@@ -178,11 +200,13 @@ enum MenuAccess {
   static func scanSystemItems(ownFrame: CGRect?) -> [Extra] {
     guard trusted() else { return [] }
     let systemBundles = [
+      "com.apple.MenuBarAgent",
       "com.apple.controlcenter",
       "com.apple.TextInputMenuAgent",
       "com.apple.systemuiserver",
     ]
     var results: [Extra] = []
+    var seenIdentifiers = Set<String>()
 
     for bundle in systemBundles {
       guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
@@ -213,8 +237,16 @@ enum MenuAccess {
       let dupIDs = Set(idCounts.filter { $0.value > 1 }.keys)
       let dupTitles = Set(titleCounts.filter { $0.value > 1 }.keys)
       let count = rawRows.count
+      let isMultiHost =
+        bundle == "com.apple.MenuBarAgent"
+        || bundle == "com.apple.controlcenter"
+        || bundle == "com.apple.systemuiserver"
 
       for row in rawRows {
+        let normID = row.identifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !normID.isEmpty && !seenIdentifiers.insert(normID).inserted {
+          continue
+        }
         let meta = SystemItemInfo.displayMetadata(
           bundle: bundle, identifier: row.identifier, title: row.title)
         let key = ItemKey.make(
@@ -222,7 +254,7 @@ enum MenuAccess {
           identifier: row.identifier,
           title: row.title,
           index: row.index,
-          siblingCount: count,
+          siblingCount: isMultiHost ? max(count, 2) : count,
           duplicateIdentifiers: dupIDs,
           duplicateTitles: dupTitles
         )
@@ -301,52 +333,52 @@ enum MenuAccess {
   }
 
   static func scanFocus() -> FocusInfo {
-    guard trusted(),
-      let cc = NSRunningApplication.runningApplications(
-        withBundleIdentifier: "com.apple.controlcenter"
-      ).first
-    else { return .inactive }
+    guard trusted() else { return .inactive }
     let alwaysShown =
       (UserDefaults(suiteName: "com.apple.controlcenter")?.object(
         forKey: "NSStatusItem Visible FocusModes") as? Int) == 1
-    for child in children(cc.processIdentifier) {
-      AXUIElementSetMessagingTimeout(child, 0.18)
-      let identifier = stringValue(child, kAXIdentifierAttribute)
-      let desc = stringValue(child, kAXDescriptionAttribute)
-      let title = stringValue(child, kAXTitleAttribute)
-      let rawValue = stringValue(child, kAXValueAttribute)
-      let info = FocusClassifier.classify(
-        identifier: identifier,
-        description: desc,
-        title: title,
-        value: rawValue.isEmpty ? nil : rawValue,
-        alwaysShownInMenuBar: alwaysShown
-      )
-      if info.isActive {
-        return info
+    for bundle in ["com.apple.MenuBarAgent", "com.apple.controlcenter"] {
+      guard let host = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
+      else { continue }
+      for child in children(host.processIdentifier) {
+        AXUIElementSetMessagingTimeout(child, 0.18)
+        let identifier = stringValue(child, kAXIdentifierAttribute)
+        let desc = stringValue(child, kAXDescriptionAttribute)
+        let title = stringValue(child, kAXTitleAttribute)
+        let rawValue = stringValue(child, kAXValueAttribute)
+        let info = FocusClassifier.classify(
+          identifier: identifier,
+          description: desc,
+          title: title,
+          value: rawValue.isEmpty ? nil : rawValue,
+          alwaysShownInMenuBar: alwaysShown
+        )
+        if info.isActive {
+          return info
+        }
       }
     }
     return .inactive
   }
 
   static func openFocus() -> Bool {
-    if trusted(),
-      let cc = NSRunningApplication.runningApplications(
-        withBundleIdentifier: "com.apple.controlcenter"
-      ).first
-    {
-      for child in children(cc.processIdentifier) {
-        AXUIElementSetMessagingTimeout(child, 0.25)
-        let identifier = stringValue(child, kAXIdentifierAttribute)
-        let desc = stringValue(child, kAXDescriptionAttribute)
-        let title = stringValue(child, kAXTitleAttribute)
-        if FocusClassifier.isFocusItem(identifier: identifier, description: desc, title: title) {
-          AXUIElementSetMessagingTimeout(child, 1.2)
-          let result = AXUIElementPerformAction(child, kAXPressAction as CFString)
-          if result == .success { return true }
-          if result == .actionUnsupported || result == .notImplemented {
-            if AXUIElementPerformAction(child, kAXShowMenuAction as CFString) == .success {
-              return true
+    if trusted() {
+      for bundle in ["com.apple.MenuBarAgent", "com.apple.controlcenter"] {
+        guard let host = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
+        else { continue }
+        for child in children(host.processIdentifier) {
+          AXUIElementSetMessagingTimeout(child, 0.25)
+          let identifier = stringValue(child, kAXIdentifierAttribute)
+          let desc = stringValue(child, kAXDescriptionAttribute)
+          let title = stringValue(child, kAXTitleAttribute)
+          if FocusClassifier.isFocusItem(identifier: identifier, description: desc, title: title) {
+            AXUIElementSetMessagingTimeout(child, 1.2)
+            let result = AXUIElementPerformAction(child, kAXPressAction as CFString)
+            if result == .success { return true }
+            if result == .actionUnsupported || result == .notImplemented {
+              if AXUIElementPerformAction(child, kAXShowMenuAction as CFString) == .success {
+                return true
+              }
             }
           }
         }

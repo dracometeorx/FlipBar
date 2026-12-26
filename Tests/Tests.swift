@@ -336,6 +336,88 @@ import Foundation
         bundle: "com.apple.TextInputMenuAgent", identifier: "Item-0", title: ""
       ).name == "输入法")
 
+    // macOS 27 MenuBarAgent system items tests
+    check(SystemItemInfo.isSystemOrOwn(bundle: "com.apple.MenuBarAgent"))
+    check(SystemItemInfo.isSystemOrOwn(key: "com.apple.MenuBarAgent::id:com.apple.menuextra.wifi"))
+    check(
+      SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.MenuBarAgent", identifier: "com.apple.menuextra.controlcenter", title: ""))
+    check(
+      SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.MenuBarAgent", identifier: "com.apple.menuextra.clock", title: ""))
+    check(
+      SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.MenuBarAgent", identifier: "com.apple.menuextra.focus", title: ""))
+    check(
+      !SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.MenuBarAgent", identifier: "com.apple.menuextra.battery", title: "Battery"))
+    check(
+      !SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.MenuBarAgent", identifier: "com.apple.menuextra.wifi",
+        title: "Wi\u{2011}Fi, connected, 3 bars"))
+    check(
+      !SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.MenuBarAgent", identifier: "com.apple.menuextra.bluetooth", title: "Bluetooth"))
+    check(
+      !SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.MenuBarAgent", identifier: "com.apple.menuextra.sound", title: "Sound"))
+    check(
+      SystemItemInfo.displayMetadata(
+        bundle: "com.apple.MenuBarAgent", identifier: "com.apple.menuextra.battery", title: "Battery"
+      ) == ("电池", "battery.100"))
+    check(
+      SystemItemInfo.displayMetadata(
+        bundle: "com.apple.MenuBarAgent", identifier: "com.apple.menuextra.wifi",
+        title: "Wi\u{2011}Fi, connected, 3 bars"
+      ) == ("Wi-Fi", "wifi"))
+    check(
+      SystemItemInfo.displayMetadata(
+        bundle: "com.apple.MenuBarAgent", identifier: "", title: "Wi\u{2011}Fi, connected, 3 bars"
+      ) == ("Wi-Fi", "wifi"))
+    check(
+      SystemItemInfo.displayMetadata(
+        bundle: "com.apple.MenuBarAgent", identifier: "com.apple.menuextra.bluetooth",
+        title: "Bluetooth"
+      ) == ("蓝牙", "antenna.radiowaves.left.and.right"))
+    check(
+      SystemItemInfo.displayMetadata(
+        bundle: "com.apple.MenuBarAgent", identifier: "com.apple.menuextra.spotlight", title: ""
+      ) == ("聚焦", "magnifyingglass"))
+
+    // Newly discovered movable system items insert at their real live frame.midX position
+    var mbaLayout = Layout([])
+    mbaLayout.assign("eu.exelban.Stats", to: .alwaysVisible)
+    mbaLayout.setItemOrder(
+      [Layout.own, "eu.exelban.Stats::title:Disk", "eu.exelban.Stats::title:Battery", "com.apple.TextInputMenuAgent"],
+      for: .alwaysVisible)
+    let mbaFoldBar = ItemDescriptor(
+      key: Layout.own, bundle: Layout.own, name: "FoldBar", subLabel: "",
+      frame: CGRect(x: 986, y: 4, width: 24, height: 24), isSystem: true, symbolName: nil)
+    let mbaDisk = ItemDescriptor(
+      key: "eu.exelban.Stats::title:Disk", bundle: "eu.exelban.Stats", name: "Stats", subLabel: "Disk",
+      frame: CGRect(x: 1024, y: 4, width: 64, height: 24))
+    let mbaSysBattery = ItemDescriptor(
+      key: "com.apple.MenuBarAgent::id:com.apple.menuextra.battery",
+      bundle: "com.apple.MenuBarAgent", name: "电池", subLabel: "",
+      frame: CGRect(x: 1103, y: 5, width: 26, height: 22), isSystem: true,
+      symbolName: "battery.100")
+    let mbaStatsBat = ItemDescriptor(
+      key: "eu.exelban.Stats::title:Battery", bundle: "eu.exelban.Stats", name: "Stats",
+      subLabel: "Battery", frame: CGRect(x: 1144, y: 4, width: 27, height: 24))
+    let mbaInput = ItemDescriptor(
+      key: "com.apple.TextInputMenuAgent", bundle: "com.apple.TextInputMenuAgent", name: "输入法",
+      subLabel: "", frame: CGRect(x: 1177, y: 4, width: 46, height: 24), isSystem: true,
+      symbolName: "character.textbox")
+    let mbaSysWiFi = ItemDescriptor(
+      key: "com.apple.MenuBarAgent::id:com.apple.menuextra.wifi",
+      bundle: "com.apple.MenuBarAgent", name: "Wi-Fi", subLabel: "",
+      frame: CGRect(x: 1262, y: 5, width: 22, height: 22), isSystem: true, symbolName: "wifi")
+    let mbaLive = [mbaFoldBar, mbaDisk, mbaSysBattery, mbaStatsBat, mbaInput, mbaSysWiFi]
+    check(
+      mbaLayout.resolvedItemOrder(for: .alwaysVisible, liveItems: mbaLive) == [
+        mbaFoldBar.key, mbaDisk.key, mbaSysBattery.key, mbaStatsBat.key, mbaInput.key, mbaSysWiFi.key,
+      ])
+
     var sl = Layout([])
     sl.assign("eu.exelban.Stats", to: .alwaysVisible)
     let sysInput = ItemDescriptor(
