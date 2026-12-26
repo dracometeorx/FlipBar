@@ -9,9 +9,61 @@ private final class TopOverlayPanel: NSPanel {
   }
 }
 
+private final class SnapshotView: NSView {
+  var image: CGImage? {
+    didSet { needsDisplay = true }
+  }
+  var imageScale: CGFloat = 2.0 {
+    didSet { needsDisplay = true }
+  }
+
+  override var wantsUpdateLayer: Bool { true }
+
+  override func updateLayer() {
+    guard let layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.contentsGravity = .resize
+    layer.contentsScale = imageScale
+    layer.contents = image
+    CATransaction.commit()
+  }
+}
+
+private actor FilterCache {
+  private var filters: [CGDirectDisplayID: SCContentFilter] = [:]
+
+  func filter(for displayID: CGDirectDisplayID, forceRefresh: Bool = false) async
+    -> SCContentFilter?
+  {
+    if !forceRefresh, let cached = filters[displayID] {
+      return cached
+    }
+    do {
+      let content = try await SCShareableContent.excludingDesktopWindows(
+        false, onScreenWindowsOnly: true)
+      guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+        return nil
+      }
+      let filter = SCContentFilter(
+        display: display, excludingApplications: [], exceptingWindows: [])
+      filters[displayID] = filter
+      return filter
+    } catch {
+      return nil
+    }
+  }
+
+  func invalidate() {
+    filters.removeAll()
+  }
+}
+
 @MainActor final class MenuBarSlideTransition {
   private let panel: TopOverlayPanel
-  private let snapshotView = NSView()
+  private let snapshotView = SnapshotView()
+  private let filterCache = FilterCache()
+  private var screenObserver: NSObjectProtocol?
   private var captureTask: Task<Void, Never>?
   private var fadeWork: DispatchWorkItem?
   private var safetyWork: DispatchWorkItem?
@@ -46,9 +98,24 @@ private final class TopOverlayPanel: NSPanel {
     panel.alphaValue = 0
 
     snapshotView.wantsLayer = true
+    snapshotView.layerContentsRedrawPolicy = .onSetNeedsDisplay
     snapshotView.layer?.masksToBounds = true
-    snapshotView.layer?.contentsGravity = .resize
     panel.contentView = snapshotView
+
+    screenObserver = NotificationCenter.default.addObserver(
+      forName: NSApplication.didChangeScreenParametersNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self else { return }
+      Task { await self.filterCache.invalidate() }
+    }
+  }
+
+  deinit {
+    if let screenObserver {
+      NotificationCenter.default.removeObserver(screenObserver)
+    }
   }
 
   func run(
@@ -69,10 +136,7 @@ private final class TopOverlayPanel: NSPanel {
     // Ensure any previous fading overlay is completely cleared before capturing.
     panel.alphaValue = 0
     panel.orderOut(nil)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    snapshotView.layer?.contents = nil
-    CATransaction.commit()
+    snapshotView.image = nil
 
     guard animate, Self.screenCaptureGranted(),
       let targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first,
@@ -102,9 +166,10 @@ private final class TopOverlayPanel: NSPanel {
       height: barHeight
     )
 
+    let cache = self.filterCache
     captureTask = Task { @MainActor [weak self] in
       let cgImage = await Self.captureStrip(
-        displayID: displayID, sourceRect: sourceRect, scale: scale)
+        displayID: displayID, sourceRect: sourceRect, scale: scale, cache: cache)
       guard let self, gen == self.generation else { return }
 
       guard let cgImage else {
@@ -113,13 +178,12 @@ private final class TopOverlayPanel: NSPanel {
         return
       }
 
-      // Mount exact 1:1 Retina snapshot over the menu bar band.
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      self.snapshotView.layer?.contentsScale = scale
-      self.snapshotView.layer?.contents = cgImage
-      CATransaction.commit()
-      self.panel.setFrame(panelFrame, display: true)
+      // Mount exact 1:1 Retina snapshot via updateLayer() before ordering front.
+      self.panel.setFrame(panelFrame, display: false)
+      self.snapshotView.frame = NSRect(origin: .zero, size: panelFrame.size)
+      self.snapshotView.imageScale = scale
+      self.snapshotView.image = cgImage
+      self.snapshotView.displayIfNeeded()
       self.panel.alphaValue = 1.0
       self.panel.orderFrontRegardless()
 
@@ -139,7 +203,7 @@ private final class TopOverlayPanel: NSPanel {
             onDissolveStart()
             NSAnimationContext.runAnimationGroup(
               { ctx in
-                ctx.duration = 0.22
+                ctx.duration = 0.20
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 self.panel.animator().alphaValue = 0
               },
@@ -147,10 +211,7 @@ private final class TopOverlayPanel: NSPanel {
                 Task { @MainActor in
                   guard let self, gen == self.generation else { return }
                   self.panel.orderOut(nil)
-                  CATransaction.begin()
-                  CATransaction.setDisableActions(true)
-                  self.snapshotView.layer?.contents = nil
-                  CATransaction.commit()
+                  self.snapshotView.image = nil
                 }
               }
             )
@@ -166,7 +227,7 @@ private final class TopOverlayPanel: NSPanel {
       }
 
       let changed = performSwap {
-        startDissolve(110_000_000)
+        startDissolve(140_000_000)
       }
       if !changed {
         self.hideImmediate()
@@ -180,7 +241,7 @@ private final class TopOverlayPanel: NSPanel {
         }
       }
       self.safetyWork = safety
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.32, execute: safety)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: safety)
     }
   }
 
@@ -194,33 +255,33 @@ private final class TopOverlayPanel: NSPanel {
     generation &+= 1
     panel.alphaValue = 0
     panel.orderOut(nil)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    snapshotView.layer?.contents = nil
-    CATransaction.commit()
+    snapshotView.image = nil
   }
 
   private nonisolated static func captureStrip(
     displayID: CGDirectDisplayID,
     sourceRect: CGRect,
-    scale: CGFloat
+    scale: CGFloat,
+    cache: FilterCache
   ) async -> CGImage? {
-    do {
-      let content = try await SCShareableContent.excludingDesktopWindows(
-        false, onScreenWindowsOnly: true)
-      guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+    let config = SCStreamConfiguration()
+    config.sourceRect = sourceRect
+    config.width = max(1, Int((sourceRect.width * scale).rounded()))
+    config.height = max(1, Int((sourceRect.height * scale).rounded()))
+    config.scalesToFit = false
+    config.showsCursor = false
+
+    for attempt in 0..<2 {
+      guard let filter = await cache.filter(for: displayID, forceRefresh: attempt == 1) else {
         return nil
       }
-      let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
-      let config = SCStreamConfiguration()
-      config.sourceRect = sourceRect
-      config.width = max(1, Int((sourceRect.width * scale).rounded()))
-      config.height = max(1, Int((sourceRect.height * scale).rounded()))
-      config.scalesToFit = false
-      config.showsCursor = false
-      return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-    } catch {
-      return nil
+      do {
+        return try await SCScreenshotManager.captureImage(
+          contentFilter: filter, configuration: config)
+      } catch {
+        await cache.invalidate()
+      }
     }
+    return nil
   }
 }

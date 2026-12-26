@@ -316,7 +316,17 @@ import SwiftUI
             >= TimeInterval(self.store.swapAutoReturnSeconds)
             && !self.isPointInMenuBar(NSEvent.mouseLocation)
           {
-            self.store.setActivePage(0)
+            self.barTransition.run(
+              screen: self.item.button?.window?.screen ?? NSScreen.main,
+              animate: self.store.appearance.animateTransitions,
+              performSwap: { [weak self] onSettled in
+                guard let self else { onSettled(); return false }
+                let prev = self.store.activePageIndex
+                self.store.setActivePage(0, onSettled: onSettled)
+                return self.store.activePageIndex != prev
+              },
+              onDissolveStart: {}
+            )
           }
         }
       }
