@@ -1153,7 +1153,7 @@ enum MenuBarReorderPlanner {
 struct WheelGate {
   private var last: TimeInterval = -100
   mutating func accept(time: TimeInterval, delta: Double, onBar: Bool, momentum: Bool) -> Bool {
-    guard onBar, !momentum, abs(delta) >= 0.8, time - last > 0.42 else { return false }
+    guard onBar, !momentum, abs(delta) >= 0.8, time - last > 0.6 else { return false }
     last = time
     return true
   }

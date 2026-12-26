@@ -451,38 +451,29 @@ import SwiftUI
       loc.x >= f.midX
       && loc.y >= f.maxY - max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
     let dy = Double(event.scrollingDeltaY)
-    let isSwapActive = store.isSwapMode && store.enabled && store.canEnable
-    if isSwapActive {
-      guard abs(dy) >= 0.8 else { return }
-      let direction = dy < 0 ? 1 : -1
-      // On Page 1, scrolling up does nothing silently (no bounce, no cooldown).
-      if hit && store.activePageIndex == 0 && direction < 0 {
-        return
-      }
-      if wheel.accept(
-        time: event.timestamp, delta: dy, onBar: hit,
-        momentum: !event.momentumPhase.isEmpty)
-      {
-        let moved = store.stepPage(by: direction)
-        let pos = store.navigablePagePosition()
-        pageHUD.show(
-          pageIndex: pos.index,
-          pageCount: pos.count,
-          pageName: store.activePageName,
-          direction: direction,
-          boundaryHit: !moved && direction > 0,
-          animate: store.appearance.animateTransitions,
-          anchorFrame: item.isVisible ? item.button?.window?.frame : nil,
-          screen: screen
-        )
-      }
-      return
-    }
     if wheel.accept(
       time: event.timestamp, delta: dy, onBar: hit,
       momentum: !event.momentumPhase.isEmpty)
     {
-      open()
+      if store.isSwapMode && store.enabled && store.canEnable {
+        let prev = store.activePageIndex
+        store.toggleSwap()
+        if store.activePageIndex != prev {
+          let pos = store.navigablePagePosition()
+          pageHUD.show(
+            pageIndex: pos.index,
+            pageCount: pos.count,
+            pageName: store.activePageName,
+            direction: dy < 0 ? 1 : -1,
+            boundaryHit: false,
+            animate: store.appearance.animateTransitions,
+            anchorFrame: item.isVisible ? item.button?.window?.frame : nil,
+            screen: screen
+          )
+        }
+      } else {
+        open()
+      }
     }
   }
 
