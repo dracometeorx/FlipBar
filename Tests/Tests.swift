@@ -161,6 +161,105 @@ import Foundation
       visibleItems: notchWrongOrder, desiredOrder: ["A", "B", "Pin"], safeMinX: 825)!
     check(safeMove.bundle == "B" && safeMove.to.x >= 825)
 
+    // ItemKey & multi-icon sub-item ordering tests
+    check(
+      ItemKey.make(bundle: "app.one", identifier: "Item-0", title: "One", index: 0, siblingCount: 1)
+        == "app.one")
+    check(
+      ItemKey.make(
+        bundle: "eu.exelban.Stats", identifier: "Network", title: "12 KB/s", index: 0,
+        siblingCount: 3) == "eu.exelban.Stats::id:Network")
+    check(
+      ItemKey.make(
+        bundle: "app.dup", identifier: "Item-0", title: "CPU", index: 0, siblingCount: 2,
+        duplicateIdentifiers: ["Item-0"]) == "app.dup::title:CPU")
+    check(
+      ItemKey.make(
+        bundle: "app.dup", identifier: "Item-0", title: "Same", index: 1, siblingCount: 2,
+        duplicateIdentifiers: ["Item-0"], duplicateTitles: ["Same"]) == "app.dup::idx:1")
+    check(ItemKey.bundle(from: "eu.exelban.Stats::id:Network") == "eu.exelban.Stats")
+    check(ItemKey.bundle(from: "com.follow.clash") == "com.follow.clash")
+    check(
+      ItemKey.subLabel(identifier: "Item-0", title: "Battery", index: 0, siblingCount: 2)
+        == "Battery")
+    check(
+      ItemKey.subLabel(identifier: "Disk", title: "42%", index: 1, siblingCount: 2) == "Disk")
+    check(
+      ItemKey.subLabel(identifier: "Item-0", title: "", index: 2, siblingCount: 3) == "Item-0")
+
+    // Backward-compatible LayoutSnapshot JSON decode (missing itemOrder & alwaysVisibleItemOrder)
+    let legacyJSON = """
+      {"alwaysVisible":["pin"],"pages":[{"id":"p1","name":"第 1 页","apps":["a"]},{"id":"p2","name":"第 2 页","apps":["b"]}],"alwaysHidden":["h"]}
+      """.data(using: .utf8)!
+    let decodedSnap = try! JSONDecoder().decode(LayoutSnapshot.self, from: legacyJSON)
+    check(decodedSnap.alwaysVisibleItemOrder.isEmpty)
+    check(decodedSnap.pages[0].itemOrder.isEmpty)
+    let decodedLayout = Layout(snapshot: decodedSnap)
+    check(decodedLayout.alwaysVisible == ["pin"] && decodedLayout.pages[1].apps == ["b"])
+
+    // Interleaved multi-icon ordering & cleanup
+    var il = Layout(["eu.exelban.Stats", "com.follow.clash"])
+    let statsNet = ItemDescriptor(
+      key: "eu.exelban.Stats::id:Network", bundle: "eu.exelban.Stats", name: "Stats",
+      subLabel: "Network", frame: CGRect(x: 900, y: 4, width: 40, height: 24))
+    let statsDisk = ItemDescriptor(
+      key: "eu.exelban.Stats::id:Disk", bundle: "eu.exelban.Stats", name: "Stats",
+      subLabel: "Disk", frame: CGRect(x: 945, y: 4, width: 28, height: 24))
+    let statsBat = ItemDescriptor(
+      key: "eu.exelban.Stats::id:Battery", bundle: "eu.exelban.Stats", name: "Stats",
+      subLabel: "Battery", frame: CGRect(x: 980, y: 4, width: 28, height: 24))
+    let clashItem = ItemDescriptor(
+      key: "com.follow.clash", bundle: "com.follow.clash", name: "FlClash",
+      subLabel: "", frame: CGRect(x: 1015, y: 4, width: 28, height: 24))
+    let liveAll = [statsNet, statsDisk, statsBat, clashItem]
+
+    il.moveItem(clashItem.key, in: .page(1), liveItems: liveAll, by: -1)
+    il.moveItem(clashItem.key, in: .page(1), liveItems: liveAll, by: -1)
+    check(
+      il.resolvedItemOrder(for: .page(1), liveItems: liveAll) == [
+        statsNet.key, clashItem.key, statsDisk.key, statsBat.key,
+      ])
+    // Assign pinned app and verify desiredItemOrder puts alwaysVisible on the right
+    il.assign("pin.app", to: .alwaysVisible)
+    let pinDesc = ItemDescriptor(
+      key: "pin.app", bundle: "pin.app", name: "Pin", subLabel: "",
+      frame: CGRect(x: 1050, y: 4, width: 24, height: 24))
+    let desiredInterleaved = il.desiredItemOrder(forPage: 1, liveItems: liveAll + [pinDesc])
+    check(
+      desiredInterleaved == [
+        statsNet.key, clashItem.key, statsDisk.key, statsBat.key, pinDesc.key,
+      ])
+    // Re-assigning Stats clears its sub-item keys from page(1)
+    il.assign("eu.exelban.Stats", to: .page(0))
+    check(il.pages[1].itemOrder == [clashItem.key])
+
+    // Multi-icon planner convergence simulation
+    var sim = [
+      VisibleBarItem(key: statsDisk.key, bundle: statsDisk.bundle, frame: CGRect(x: 900, y: 4, width: 28, height: 24)),
+      VisibleBarItem(key: statsBat.key, bundle: statsBat.bundle, frame: CGRect(x: 940, y: 4, width: 28, height: 24)),
+      VisibleBarItem(key: clashItem.key, bundle: clashItem.bundle, frame: CGRect(x: 980, y: 4, width: 28, height: 24)),
+      VisibleBarItem(key: statsNet.key, bundle: statsNet.bundle, frame: CGRect(x: 1020, y: 4, width: 40, height: 24)),
+    ]
+    let targetInterleaved = [statsNet.key, clashItem.key, statsDisk.key, statsBat.key]
+    var simSteps = 0
+    while let mv = MenuBarReorderPlanner.nextMove(
+      visibleItems: sim, desiredOrder: targetInterleaved, safeMinX: 825), simSteps < 10
+    {
+      let srcIdx = sim.firstIndex { $0.key == mv.key }!
+      let moved = sim.remove(at: srcIdx)
+      let insertIdx = sim.firstIndex { mv.to.x < $0.frame.midX } ?? sim.count
+      sim.insert(moved, at: insertIdx)
+      for idx in sim.indices {
+        sim[idx] = VisibleBarItem(
+          key: sim[idx].key,
+          bundle: sim[idx].bundle,
+          frame: CGRect(x: 900 + CGFloat(idx) * 40, y: 4, width: 28, height: 24))
+      }
+      simSteps += 1
+    }
+    check(sim.map(\.key) == targetInterleaved)
+    check(simSteps > 0 && simSteps <= 4)
+
     // Wheel gate tests
     var wheel = WheelGate()
     check(!wheel.accept(time: 0, delta: 1, onBar: false, momentum: false))

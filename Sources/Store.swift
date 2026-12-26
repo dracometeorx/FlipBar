@@ -409,6 +409,53 @@ import SwiftUI
     save()
   }
 
+  var liveDescriptors: [ItemDescriptor] {
+    entries.map(\.descriptor)
+  }
+
+  func subItems(for bundle: String) -> [Extra] {
+    entries.filter { $0.bundle == bundle }
+  }
+
+  func resolvedItems(for bucket: IconBucket) -> [ItemDescriptor] {
+    let descriptors = liveDescriptors
+    var liveByKey: [String: ItemDescriptor] = [:]
+    for d in descriptors {
+      liveByKey[d.key] = d
+    }
+    return layout.resolvedItemOrder(for: bucket, liveItems: descriptors).map { key in
+      if let live = liveByKey[key] {
+        return live
+      }
+      let bundle = ItemKey.bundle(from: key)
+      let appName = entries.first { $0.bundle == bundle }?.name ?? bundle
+      return ItemDescriptor(
+        key: key,
+        bundle: bundle,
+        name: appName,
+        subLabel: ItemKey.fallbackSubLabel(from: key),
+        frame: nil
+      )
+    }
+  }
+
+  func moveItem(_ key: String, in bucket: IconBucket, by delta: Int) {
+    layout.moveItem(key, in: bucket, liveItems: liveDescriptors, by: delta)
+    save()
+  }
+
+  func syncOrderFromMenuBar(for bucket: IconBucket) {
+    let resolved = resolvedItems(for: bucket)
+    let visibleSorted = resolved.filter { $0.frame != nil }.sorted {
+      ($0.frame?.midX ?? 0) < ($1.frame?.midX ?? 0)
+    }
+    let remaining = resolved.filter { $0.frame == nil }
+    let mergedKeys = (visibleSorted + remaining).map(\.key)
+    layout.setItemOrder(mergedKeys, for: bucket)
+    save()
+    reorderMessage = "已读取当前菜单栏的从左到右顺序。"
+  }
+
   func addPage() {
     let idx = layout.addPage()
     save()
@@ -694,32 +741,37 @@ import SwiftUI
       }
 
       let safeX = MenuBarReorderer.safeMinX()
-      let desired = self.layout.desiredOrder(forPage: pageIndex)
-      let maxSteps = max(4, desired.count + 2)
+      let initialFresh = await self.scanEntriesNow()
+      if !initialFresh.isEmpty { self.entries = initialFresh }
+      let desired = self.layout.desiredItemOrder(
+        forPage: pageIndex, liveItems: initialFresh.map(\.descriptor))
+      let maxSteps = max(6, desired.count * 2)
       var movesDone = 0
       var stuck = false
       var lastFromX: CGFloat?
-      var lastBundle: String?
+      var lastKey: String?
 
-      for _ in 0..<maxSteps {
-        let fresh = await self.scanEntriesNow()
+      for step in 0..<maxSteps {
+        let fresh = step == 0 ? initialFresh : await self.scanEntriesNow()
         if !fresh.isEmpty { self.entries = fresh }
+        let liveDesired = self.layout.desiredItemOrder(
+          forPage: pageIndex, liveItems: fresh.map(\.descriptor))
         let visible = fresh.compactMap { entry -> VisibleBarItem? in
           guard let frame = entry.frame else { return nil }
-          return VisibleBarItem(bundle: entry.bundle, frame: frame)
+          return VisibleBarItem(key: entry.itemKey, bundle: entry.bundle, frame: frame)
         }
         guard
           let move = MenuBarReorderPlanner.nextMove(
-            visibleItems: visible, desiredOrder: desired, safeMinX: safeX)
+            visibleItems: visible, desiredOrder: liveDesired, safeMinX: safeX)
         else {
           break
         }
-        if let prevX = lastFromX, lastBundle == move.bundle, abs(move.from.x - prevX) < 4 {
+        if let prevX = lastFromX, lastKey == move.key, abs(move.from.x - prevX) < 4 {
           stuck = true
           break
         }
         lastFromX = move.from.x
-        lastBundle = move.bundle
+        lastKey = move.key
         await MenuBarReorderer.performCommandDrag(from: move.from, to: move.to)
         movesDone += 1
       }

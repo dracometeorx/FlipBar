@@ -607,6 +607,57 @@ struct SettingsView: View {
         }
       }
 
+      if canShowReorderButton(for: currentBucket) {
+        let resolvedItems = store.resolvedItems(for: currentBucket)
+        if !resolvedItems.isEmpty {
+          VStack(alignment: .leading, spacing: 8) {
+            HStack {
+              sectionTitle("菜单栏从左到右排布（支持子图标独立排序）")
+              Spacer()
+              Button {
+                store.syncOrderFromMenuBar(for: currentBucket)
+              } label: {
+                Label("读取当前顺序", systemImage: "arrow.down.to.line")
+              }
+              .controlSize(.small)
+              .disabled(!store.trusted || store.reordering)
+            }
+            settingsCard {
+              VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(resolvedItems.enumerated()), id: \.element.key) { offset, item in
+                  itemOrderRow(
+                    item: item,
+                    bucket: currentBucket,
+                    rank: offset + 1,
+                    canMoveUp: offset > 0,
+                    canMoveDown: offset < resolvedItems.count - 1
+                  )
+                  if offset < resolvedItems.count - 1 {
+                    Divider().padding(.leading, 48)
+                  }
+                }
+                if case .page = currentBucket, !store.layout.alwaysVisible.isEmpty {
+                  Divider().padding(.top, 4)
+                  let pinnedPreview = store.resolvedItems(for: .alwaysVisible)
+                    .map(\.displayName)
+                    .joined(separator: " → ")
+                  HStack(spacing: 6) {
+                    Image(systemName: "pin.fill")
+                      .font(.system(size: 10))
+                      .foregroundStyle(.secondary)
+                    Text("右侧固定常驻：\(pinnedPreview)")
+                      .font(.caption)
+                      .foregroundStyle(.secondary)
+                      .lineLimit(2)
+                  }
+                  .padding(.top, 4)
+                }
+              }
+            }
+          }
+        }
+      }
+
       if !outsideFiltered.isEmpty || (query.isEmpty && !outsideCurrentBucket.isEmpty) {
         VStack(alignment: .leading, spacing: 8) {
           sectionTitle("快速移入「\(bucketShortTitle(currentBucket))」（\(outsideFiltered.count)）")
@@ -757,6 +808,15 @@ struct SettingsView: View {
           .foregroundStyle(.secondary)
           .lineLimit(1)
           .truncationMode(.middle)
+        if count > 1 {
+          let subNames = store.subItems(for: id)
+            .map { $0.subLabel.isEmpty ? "图标 \($0.index + 1)" : $0.subLabel }
+            .joined(separator: " · ")
+          Text("子图标：\(subNames)（同应用同步切页，可在下方单独排顺序）")
+            .font(.system(size: 10))
+            .foregroundStyle(Color.accentColor.opacity(0.9))
+            .lineLimit(2)
+        }
       }
       Spacer()
       if isImplicitDefault {
@@ -795,6 +855,67 @@ struct SettingsView: View {
       if inside {
         store.hoveredRowID = id
       } else if store.hoveredRowID == id {
+        store.hoveredRowID = nil
+      }
+    }
+  }
+
+  private func itemOrderRow(
+    item: ItemDescriptor,
+    bucket: IconBucket,
+    rank: Int,
+    canMoveUp: Bool,
+    canMoveDown: Bool
+  ) -> some View {
+    let entry = store.entries.first { $0.bundle == item.bundle }
+    let isHovered = store.hoveredRowID == "ord-\(item.key)"
+    return HStack(spacing: 10) {
+      Text("左 \(rank)")
+        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+        .foregroundStyle(.secondary)
+        .frame(width: 34, alignment: .trailing)
+      AppImage(pid: entry?.pid ?? -1, size: 20)
+      HStack(spacing: 6) {
+        Text(item.displayName)
+          .font(.system(size: 12.5, weight: .medium))
+          .lineLimit(1)
+          .truncationMode(.middle)
+        if !item.subLabel.isEmpty {
+          badgePill("子图标", color: .blue)
+        }
+        if item.frame == nil {
+          badgePill("未显示", color: .secondary)
+        }
+      }
+      Spacer()
+      Button {
+        store.moveItem(item.key, in: bucket, by: -1)
+      } label: {
+        Image(systemName: "chevron.up")
+      }
+      .buttonStyle(.borderless)
+      .disabled(!canMoveUp)
+      .help("向左移")
+
+      Button {
+        store.moveItem(item.key, in: bucket, by: 1)
+      } label: {
+        Image(systemName: "chevron.down")
+      }
+      .buttonStyle(.borderless)
+      .disabled(!canMoveDown)
+      .help("向右移")
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 5)
+    .background(
+      isHovered ? Color.primary.opacity(0.055) : Color.clear,
+      in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+    )
+    .onHover { inside in
+      if inside {
+        store.hoveredRowID = "ord-\(item.key)"
+      } else if store.hoveredRowID == "ord-\(item.key)" {
         store.hoveredRowID = nil
       }
     }

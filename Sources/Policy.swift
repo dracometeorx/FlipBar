@@ -7,22 +7,152 @@ enum IconBucket: Equatable, Hashable {
   case alwaysHidden
 }
 
+enum ItemKey {
+  static func isGenericIdentifier(_ identifier: String) -> Bool {
+    let lower = identifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard lower.hasPrefix("item-") else { return false }
+    let suffix = lower.dropFirst("item-".count)
+    return !suffix.isEmpty && suffix.allSatisfy(\.isNumber)
+  }
+
+  static func make(
+    bundle: String,
+    identifier: String,
+    title: String,
+    index: Int,
+    siblingCount: Int,
+    duplicateIdentifiers: Set<String> = [],
+    duplicateTitles: Set<String> = []
+  ) -> String {
+    guard siblingCount > 1 else { return bundle }
+    let cleanID = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !cleanID.isEmpty && !duplicateIdentifiers.contains(cleanID) {
+      return "\(bundle)::id:\(cleanID)"
+    }
+    let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !cleanTitle.isEmpty && !duplicateTitles.contains(cleanTitle) {
+      return "\(bundle)::title:\(cleanTitle)"
+    }
+    return "\(bundle)::idx:\(index)"
+  }
+
+  static func bundle(from key: String) -> String {
+    guard let range = key.range(of: "::") else { return key }
+    return String(key[..<range.lowerBound])
+  }
+
+  static func fallbackSubLabel(from key: String) -> String {
+    if let range = key.range(of: "::id:") {
+      return String(key[range.upperBound...])
+    }
+    if let range = key.range(of: "::title:") {
+      return String(key[range.upperBound...])
+    }
+    if let range = key.range(of: "::idx:"),
+      let n = Int(key[range.upperBound...])
+    {
+      return "图标 \(n + 1)"
+    }
+    return ""
+  }
+
+  static func subLabel(
+    identifier: String,
+    title: String,
+    index: Int,
+    siblingCount: Int
+  ) -> String {
+    guard siblingCount > 1 else { return "" }
+    let cleanID = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !cleanID.isEmpty && !isGenericIdentifier(cleanID) {
+      return cleanID
+    }
+    if !cleanTitle.isEmpty {
+      return cleanTitle
+    }
+    if !cleanID.isEmpty {
+      return cleanID
+    }
+    return "图标 \(index + 1)"
+  }
+}
+
+struct ItemDescriptor: Equatable {
+  let key: String
+  let bundle: String
+  let name: String
+  let subLabel: String
+  let frame: CGRect?
+
+  var displayName: String {
+    subLabel.isEmpty ? name : "\(name) · \(subLabel)"
+  }
+}
+
 struct MenuPage: Identifiable, Equatable, Codable {
   let id: String
   var name: String
   var apps: [String]
+  var itemOrder: [String]
+
+  init(id: String, name: String, apps: [String], itemOrder: [String] = []) {
+    self.id = id
+    self.name = name
+    self.apps = apps
+    self.itemOrder = itemOrder
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, name, apps, itemOrder
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    name = try container.decode(String.self, forKey: .name)
+    apps = try container.decodeIfPresent([String].self, forKey: .apps) ?? []
+    itemOrder = try container.decodeIfPresent([String].self, forKey: .itemOrder) ?? []
+  }
 }
 
 struct LayoutSnapshot: Codable, Equatable {
   var alwaysVisible: [String]
   var pages: [MenuPage]
   var alwaysHidden: [String]
+  var alwaysVisibleItemOrder: [String]
+
+  init(
+    alwaysVisible: [String],
+    pages: [MenuPage],
+    alwaysHidden: [String],
+    alwaysVisibleItemOrder: [String] = []
+  ) {
+    self.alwaysVisible = alwaysVisible
+    self.pages = pages
+    self.alwaysHidden = alwaysHidden
+    self.alwaysVisibleItemOrder = alwaysVisibleItemOrder
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case alwaysVisible, pages, alwaysHidden, alwaysVisibleItemOrder
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    alwaysVisible = try container.decodeIfPresent([String].self, forKey: .alwaysVisible) ?? []
+    pages = try container.decodeIfPresent([MenuPage].self, forKey: .pages) ?? []
+    alwaysHidden = try container.decodeIfPresent([String].self, forKey: .alwaysHidden) ?? []
+    alwaysVisibleItemOrder =
+      try container.decodeIfPresent([String].self, forKey: .alwaysVisibleItemOrder) ?? []
+  }
 }
 
 struct Layout: Equatable {
   static let own = "org.foldbar.FoldBar"
 
   private(set) var alwaysVisible: [String] = []
+  private(set) var alwaysVisibleItemOrder: [String] = []
   private(set) var pages: [MenuPage] = [
     MenuPage(id: "page-1", name: "第 1 页", apps: []),
     MenuPage(id: "page-2", name: "第 2 页", apps: []),
@@ -35,13 +165,19 @@ struct Layout: Equatable {
   }
 
   var snapshot: LayoutSnapshot {
-    LayoutSnapshot(alwaysVisible: alwaysVisible, pages: pages, alwaysHidden: alwaysHidden)
+    LayoutSnapshot(
+      alwaysVisible: alwaysVisible,
+      pages: pages,
+      alwaysHidden: alwaysHidden,
+      alwaysVisibleItemOrder: alwaysVisibleItemOrder
+    )
   }
 
   init(_ legacyOrder: [String]) {
     var seen = Set<String>()
     let migrated = legacyOrder.filter { Self.eligible($0) && seen.insert($0).inserted }
     alwaysVisible = []
+    alwaysVisibleItemOrder = []
     pages = [
       MenuPage(id: "page-1", name: "第 1 页", apps: []),
       MenuPage(id: "page-2", name: "第 2 页", apps: migrated),
@@ -54,12 +190,22 @@ struct Layout: Equatable {
     func clean(_ ids: [String]) -> [String] {
       ids.filter { Self.eligible($0) && seen.insert($0).inserted }
     }
+    func cleanKeys(_ keys: [String], allowedBundles: Set<String>) -> [String] {
+      var seenKeys = Set<String>()
+      return keys.filter { key in
+        allowedBundles.contains(ItemKey.bundle(from: key)) && seenKeys.insert(key).inserted
+      }
+    }
     alwaysVisible = clean(snapshot.alwaysVisible)
+    alwaysVisibleItemOrder = cleanKeys(
+      snapshot.alwaysVisibleItemOrder, allowedBundles: Set(alwaysVisible))
     var builtPages: [MenuPage] = snapshot.pages.enumerated().map { idx, page in
       let trimmed = page.name.trimmingCharacters(in: .whitespacesAndNewlines)
       let name = trimmed.isEmpty ? "第 \(idx + 1) 页" : trimmed
       let id = page.id.isEmpty ? "page-\(idx + 1)" : page.id
-      return MenuPage(id: id, name: name, apps: clean(page.apps))
+      let cleanedApps = clean(page.apps)
+      let cleanedOrder = cleanKeys(page.itemOrder, allowedBundles: Set(cleanedApps))
+      return MenuPage(id: id, name: name, apps: cleanedApps, itemOrder: cleanedOrder)
     }
     while builtPages.count < 2 {
       let next = builtPages.count + 1
@@ -109,12 +255,43 @@ struct Layout: Equatable {
     }
   }
 
+  private func storedItemOrder(for bucket: IconBucket) -> [String] {
+    switch bucket {
+    case .alwaysVisible:
+      return alwaysVisibleItemOrder
+    case .page(let idx):
+      guard pages.indices.contains(idx) else { return [] }
+      return pages[idx].itemOrder
+    case .alwaysHidden:
+      return []
+    }
+  }
+
+  mutating func setItemOrder(_ keys: [String], for bucket: IconBucket) {
+    let allowed = Set(apps(in: bucket))
+    var seen = Set<String>()
+    let cleaned = keys.filter {
+      allowed.contains(ItemKey.bundle(from: $0)) && seen.insert($0).inserted
+    }
+    switch bucket {
+    case .alwaysVisible:
+      alwaysVisibleItemOrder = cleaned
+    case .page(let idx):
+      guard pages.indices.contains(idx) else { return }
+      pages[idx].itemOrder = cleaned
+    case .alwaysHidden:
+      break
+    }
+  }
+
   mutating func assign(_ id: String, to bucket: IconBucket) {
     guard Self.eligible(id) else { return }
     alwaysVisible.removeAll { $0 == id }
+    alwaysVisibleItemOrder.removeAll { ItemKey.bundle(from: $0) == id }
     alwaysHidden.removeAll { $0 == id }
     for i in pages.indices {
       pages[i].apps.removeAll { $0 == id }
+      pages[i].itemOrder.removeAll { ItemKey.bundle(from: $0) == id }
     }
     switch bucket {
     case .alwaysVisible:
@@ -135,6 +312,7 @@ struct Layout: Equatable {
     if case .page(let idx) = bucket(of: id), idx > 0 {
       assign(id, to: .page(0))
       pages[0].apps.removeAll { $0 == id }
+      pages[0].itemOrder.removeAll { ItemKey.bundle(from: $0) == id }
     } else {
       assign(id, to: .page(1))
     }
@@ -163,6 +341,62 @@ struct Layout: Equatable {
     move(id, in: bucket(of: id), by: step)
   }
 
+  func resolvedItemOrder(for bucket: IconBucket, liveItems: [ItemDescriptor]) -> [String] {
+    let bucketApps = apps(in: bucket)
+    guard !bucketApps.isEmpty else { return [] }
+    let bucketAppSet = Set(bucketApps)
+    let stored = storedItemOrder(for: bucket)
+
+    var liveByBundle: [String: [ItemDescriptor]] = [:]
+    var liveKeySet = Set<String>()
+    for item in liveItems where bucketAppSet.contains(item.bundle) {
+      liveByBundle[item.bundle, default: []].append(item)
+      liveKeySet.insert(item.key)
+    }
+
+    var result: [String] = []
+    var seen = Set<String>()
+
+    // 1. Keep valid stored order keys.
+    for key in stored {
+      let bundle = ItemKey.bundle(from: key)
+      guard bucketAppSet.contains(bundle), !seen.contains(key) else { continue }
+      let isLiveBundle = liveByBundle[bundle] != nil
+      if !isLiveBundle || liveKeySet.contains(key) {
+        result.append(key)
+        seen.insert(key)
+      }
+    }
+
+    // 2. Append any live items not yet present in stored order, following bucket app order.
+    for bundle in bucketApps {
+      if let liveForApp = liveByBundle[bundle] {
+        for item in liveForApp where !seen.contains(item.key) {
+          result.append(item.key)
+          seen.insert(item.key)
+        }
+      } else {
+        // Offline app with no stored sub-item keys: keep a single bundle placeholder key.
+        let hasAnyKey = result.contains { ItemKey.bundle(from: $0) == bundle }
+        if !hasAnyKey && !seen.contains(bundle) {
+          result.append(bundle)
+          seen.insert(bundle)
+        }
+      }
+    }
+
+    return result
+  }
+
+  mutating func moveItem(
+    _ key: String, in bucket: IconBucket, liveItems: [ItemDescriptor], by step: Int
+  ) {
+    var current = resolvedItemOrder(for: bucket, liveItems: liveItems)
+    guard let i = current.firstIndex(of: key), current.indices.contains(i + step) else { return }
+    current.swapAt(i, i + step)
+    setItemOrder(current, for: bucket)
+  }
+
   @discardableResult
   mutating func addPage(name: String? = nil) -> Int {
     let nextNumber = pages.count + 1
@@ -175,9 +409,17 @@ struct Layout: Equatable {
   mutating func removePage(at index: Int) {
     guard pages.count > 2, pages.indices.contains(index) else { return }
     let orphaned = pages[index].apps
+    let orphanedOrder = pages[index].itemOrder
     let fallbackIndex = index == 0 ? 1 : 0
     for id in orphaned where !pages[fallbackIndex].apps.contains(id) {
       pages[fallbackIndex].apps.append(id)
+    }
+    let fallbackBundles = Set(pages[fallbackIndex].apps)
+    for key in orphanedOrder
+    where fallbackBundles.contains(ItemKey.bundle(from: key))
+      && !pages[fallbackIndex].itemOrder.contains(key)
+    {
+      pages[fallbackIndex].itemOrder.append(key)
     }
     pages.remove(at: index)
   }
@@ -188,7 +430,7 @@ struct Layout: Equatable {
     pages[index].name = trimmed
   }
 
-  // Left-to-right target order for a page; alwaysVisible items are always anchored on the right.
+  // Left-to-right target bundle order for a page; alwaysVisible items are anchored on the right.
   func desiredOrder(forPage pageIndex: Int, runningDetected: Set<String> = []) -> [String] {
     let idx = pages.indices.contains(pageIndex) ? pageIndex : 0
     let combined = pages[idx].apps + alwaysVisible
@@ -196,6 +438,13 @@ struct Layout: Equatable {
       return combined
     }
     return combined.filter { runningDetected.contains($0) }
+  }
+
+  // Left-to-right target sub-item key order for a page; alwaysVisible items stay on the right.
+  func desiredItemOrder(forPage pageIndex: Int, liveItems: [ItemDescriptor]) -> [String] {
+    let idx = pages.indices.contains(pageIndex) ? pageIndex : 0
+    return resolvedItemOrder(for: .page(idx), liveItems: liveItems)
+      + resolvedItemOrder(for: .alwaysVisible, liveItems: liveItems)
   }
 
   func hasAnyHiddenApps(running: Set<String>, detected: Set<String>) -> Bool {
@@ -255,11 +504,19 @@ struct Layout: Equatable {
 }
 
 struct VisibleBarItem: Equatable {
+  let key: String
   let bundle: String
   let frame: CGRect
+
+  init(key: String? = nil, bundle: String, frame: CGRect) {
+    self.key = key ?? bundle
+    self.bundle = bundle
+    self.frame = frame
+  }
 }
 
 struct DragMove: Equatable {
+  let key: String
   let bundle: String
   let from: CGPoint
   let to: CGPoint
@@ -273,12 +530,16 @@ enum MenuBarReorderPlanner {
   ) -> DragMove? {
     guard !desiredOrder.isEmpty else { return nil }
     var rank: [String: Int] = [:]
-    for (idx, bundle) in desiredOrder.enumerated() where rank[bundle] == nil {
-      rank[bundle] = idx
+    for (idx, token) in desiredOrder.enumerated() where rank[token] == nil {
+      rank[token] = idx
+    }
+
+    func rankOf(_ item: VisibleBarItem) -> Int? {
+      rank[item.key] ?? rank[item.bundle]
     }
 
     let current = visibleItems.filter { item in
-      rank[item.bundle] != nil
+      rankOf(item) != nil
         && item.frame.minX.isFinite
         && item.frame.minY.isFinite
         && item.frame.width >= 6
@@ -289,22 +550,28 @@ enum MenuBarReorderPlanner {
     guard current.count >= 2 else { return nil }
 
     let target = current.enumerated().sorted { lhs, rhs in
-      let rl = rank[lhs.element.bundle] ?? Int.max
-      let rr = rank[rhs.element.bundle] ?? Int.max
+      let rl = rankOf(lhs.element) ?? Int.max
+      let rr = rankOf(rhs.element) ?? Int.max
       if rl != rr { return rl < rr }
       return lhs.offset < rhs.offset
     }.map(\.element)
 
     for i in 0..<current.count {
-      if current[i].bundle != target[i].bundle {
-        let wanted = target[i].bundle
-        guard let srcIdx = (i + 1..<current.count).first(where: { current[$0].bundle == wanted })
+      guard let curRank = rankOf(current[i]), let tgtRank = rankOf(target[i]) else { continue }
+      if curRank != tgtRank || current[i].key != target[i].key {
+        let wantedKey = target[i].key
+        let wantedBundle = target[i].bundle
+        guard
+          let srcIdx = (i + 1..<current.count).first(where: {
+            current[$0].key == wantedKey || (wantedKey == wantedBundle && current[$0].bundle == wantedBundle)
+          })
         else { continue }
-        let srcFrame = current[srcIdx].frame
+        let srcItem = current[srcIdx]
         let dstFrame = current[i].frame
         return DragMove(
-          bundle: wanted,
-          from: CGPoint(x: srcFrame.midX, y: srcFrame.midY),
+          key: srcItem.key,
+          bundle: srcItem.bundle,
+          from: CGPoint(x: srcItem.frame.midX, y: srcItem.frame.midY),
           to: CGPoint(x: dstFrame.minX + 3, y: dstFrame.midY)
         )
       }

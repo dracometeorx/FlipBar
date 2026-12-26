@@ -7,19 +7,37 @@ struct Extra: Identifiable, Equatable {
   let index: Int
   let name: String
   let title: String
+  let identifier: String
+  let itemKey: String
+  let subLabel: String
   let frame: CGRect?
+
   var id: String { "\(pid):\(index)" }
-  var iconKey: String { title.isEmpty ? "\(bundle)#\(index)" : "\(bundle)#\(index)#\(title)" }
+  var iconKey: String { itemKey }
   var fallbackIconKey: String { "\(bundle)#\(index)" }
+  var descriptor: ItemDescriptor {
+    ItemDescriptor(key: itemKey, bundle: bundle, name: name, subLabel: subLabel, frame: frame)
+  }
 
   init(
-    bundle: String, pid: pid_t, index: Int, name: String, title: String, frame: CGRect? = nil
+    bundle: String,
+    pid: pid_t,
+    index: Int,
+    name: String,
+    title: String,
+    identifier: String = "",
+    itemKey: String? = nil,
+    subLabel: String = "",
+    frame: CGRect? = nil
   ) {
     self.bundle = bundle
     self.pid = pid
     self.index = index
     self.name = name
     self.title = title
+    self.identifier = identifier
+    self.itemKey = itemKey ?? (title.isEmpty ? "\(bundle)#\(index)" : "\(bundle)#\(index)#\(title)")
+    self.subLabel = subLabel
     self.frame = frame
   }
 }
@@ -91,11 +109,55 @@ enum MenuAccess {
 
   static func scan(_ bundle: String, _ pid: pid_t, _ name: String) -> [Extra] {
     guard trusted(), Layout.eligible(bundle) else { return [] }
-    return children(pid).enumerated().map { index, item in
-      AXUIElementSetMessagingTimeout(item, 0.18)
+    let items = children(pid)
+    let rawRows: [(index: Int, identifier: String, title: String, frame: CGRect?)] =
+      items.enumerated().map { index, item in
+        AXUIElementSetMessagingTimeout(item, 0.18)
+        let identifier = String(stringValue(item, kAXIdentifierAttribute).prefix(64))
+        let title = label(item)
+        let rect = frame(of: item)
+        return (index, identifier, title, rect)
+      }
+
+    var idCounts: [String: Int] = [:]
+    var titleCounts: [String: Int] = [:]
+    for row in rawRows {
+      let cleanID = row.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !cleanID.isEmpty { idCounts[cleanID, default: 0] += 1 }
+      let cleanTitle = row.title.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !cleanTitle.isEmpty { titleCounts[cleanTitle, default: 0] += 1 }
+    }
+    let dupIDs = Set(idCounts.filter { $0.value > 1 }.keys)
+    let dupTitles = Set(titleCounts.filter { $0.value > 1 }.keys)
+    let count = rawRows.count
+
+    return rawRows.map { row in
+      let key = ItemKey.make(
+        bundle: bundle,
+        identifier: row.identifier,
+        title: row.title,
+        index: row.index,
+        siblingCount: count,
+        duplicateIdentifiers: dupIDs,
+        duplicateTitles: dupTitles
+      )
+      let sub = ItemKey.subLabel(
+        identifier: row.identifier,
+        title: row.title,
+        index: row.index,
+        siblingCount: count
+      )
       return Extra(
-        bundle: bundle, pid: pid, index: index, name: name, title: label(item),
-        frame: frame(of: item))
+        bundle: bundle,
+        pid: pid,
+        index: row.index,
+        name: name,
+        title: row.title,
+        identifier: row.identifier,
+        itemKey: key,
+        subLabel: sub,
+        frame: row.frame
+      )
     }
   }
 
@@ -107,9 +169,23 @@ enum MenuAccess {
     let choices = children(entry.pid)
     guard choices.indices.contains(entry.index) else { return false }
     var item = choices[entry.index]
-    if choices.count > 1 && !entry.title.isEmpty && label(item) != entry.title {
-      guard let match = choices.first(where: { label($0) == entry.title }) else { return false }
-      item = match
+    if choices.count > 1 {
+      if !entry.identifier.isEmpty && stringValue(item, kAXIdentifierAttribute) != entry.identifier {
+        if let match = choices.first(where: {
+          stringValue($0, kAXIdentifierAttribute) == entry.identifier
+        }) {
+          item = match
+        } else if !entry.title.isEmpty,
+          let match = choices.first(where: { label($0) == entry.title })
+        {
+          item = match
+        } else {
+          return false
+        }
+      } else if !entry.title.isEmpty && label(item) != entry.title {
+        guard let match = choices.first(where: { label($0) == entry.title }) else { return false }
+        item = match
+      }
     }
     AXUIElementSetMessagingTimeout(item, 1.5)
     let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
