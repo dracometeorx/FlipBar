@@ -159,15 +159,31 @@ import SwiftUI
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
       }
     } else if store.enabled && store.canEnable {
-      flipPage(on: item.button?.window?.screen)
+      flipPage(on: item.button?.window?.screen, direction: 1)
     } else {
       showSettings(store.trusted ? .icons : .permissions)
     }
   }
 
-  private func flipPage(on screen: NSScreen?) {
+  private func stationaryRightBoundary(toPage nextPage: Int) -> CGFloat? {
+    store.layout.changingRightEdgeX(
+      fromPage: store.activePageIndex,
+      toPage: nextPage,
+      liveItems: store.liveDescriptors
+    )
+  }
+
+  private func flipPage(on screen: NSScreen?, direction: Int) {
+    let nextIdx = store.layout.nextActivePageIndex(
+      from: store.activePageIndex,
+      running: Set(store.apps.compactMap(\.bundleIdentifier)),
+      detected: Set(store.entries.map(\.bundle))
+    )
+    let stationaryX = stationaryRightBoundary(toPage: nextIdx)
     barTransition.run(
       screen: screen,
+      direction: direction,
+      stationaryRightX: stationaryX,
       animate: store.appearance.animateTransitions,
       performSwap: { [weak self] onSettled in
         guard let self else { onSettled(); return false }
@@ -192,8 +208,12 @@ import SwiftUI
   @objc private func jumpToPage(_ sender: NSMenuItem) {
     let targetIndex = sender.tag
     let screen = item.button?.window?.screen
+    let direction = targetIndex >= store.activePageIndex ? 1 : -1
+    let stationaryX = stationaryRightBoundary(toPage: targetIndex)
     barTransition.run(
       screen: screen,
+      direction: direction,
+      stationaryRightX: stationaryX,
       animate: store.appearance.animateTransitions,
       performSwap: { [weak self] onSettled in
         guard let self else { onSettled(); return false }
@@ -318,6 +338,8 @@ import SwiftUI
           {
             self.barTransition.run(
               screen: self.item.button?.window?.screen ?? NSScreen.main,
+              direction: -1,
+              stationaryRightX: self.stationaryRightBoundary(toPage: 0),
               animate: self.store.appearance.animateTransitions,
               performSwap: { [weak self] onSettled in
                 guard let self else { onSettled(); return false }
@@ -374,7 +396,7 @@ import SwiftUI
       time: event.timestamp, delta: dy, onBar: hit,
       momentum: !event.momentumPhase.isEmpty)
     {
-      flipPage(on: screen)
+      flipPage(on: screen, direction: dy < 0 ? 1 : -1)
     }
   }
 

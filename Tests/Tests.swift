@@ -619,6 +619,56 @@ import Foundation
       items: [mFoldBar, mBattery, mWiFi, mCodexOffline], for: .page(1))
     check(mergedOnlyPinned == [mCodexOffline.key, mFoldBar.key, mBattery.key, mWiFi.key])
 
+    // changingRightEdgeX keeps trailing stationary pinned items outside the flip animation
+    var edgeLayout = Layout([])
+    edgeLayout.assign("eu.exelban.Stats", to: .alwaysVisible)
+    edgeLayout.assign("com.microsoft.OneDrive-mac", to: .page(0))
+    edgeLayout.assign("com.TickTick.task.mac", to: .page(0))
+    edgeLayout.assign("com.openai.codex", to: .page(1))
+    edgeLayout.assign("com.follow.clash", to: .page(1))
+    let eOneDrive = ItemDescriptor(
+      key: "com.microsoft.OneDrive-mac", bundle: "com.microsoft.OneDrive-mac", name: "OneDrive",
+      subLabel: "", frame: CGRect(x: 920, y: 4, width: 26, height: 24))
+    let eTickTick = ItemDescriptor(
+      key: "com.TickTick.task.mac", bundle: "com.TickTick.task.mac", name: "TickTick",
+      subLabel: "", frame: CGRect(x: 960, y: 4, width: 40, height: 24))
+    let eCodex = ItemDescriptor(
+      key: "com.openai.codex", bundle: "com.openai.codex", name: "Codex",
+      subLabel: "", frame: CGRect(x: 920, y: 4, width: 26, height: 24))
+    let eClash = ItemDescriptor(
+      key: "com.follow.clash", bundle: "com.follow.clash", name: "FlClash",
+      subLabel: "", frame: CGRect(x: 960, y: 4, width: 32, height: 24))
+    let eStats = ItemDescriptor(
+      key: "eu.exelban.Stats::title:Disk", bundle: "eu.exelban.Stats", name: "Stats",
+      subLabel: "Disk", frame: CGRect(x: 1060, y: 4, width: 40, height: 24))
+    let eBat = ItemDescriptor(
+      key: "com.apple.MenuBarAgent::id:com.apple.menuextra.battery",
+      bundle: "com.apple.MenuBarAgent", name: "电池", subLabel: "",
+      frame: CGRect(x: 1103, y: 5, width: 26, height: 22), isSystem: true, symbolName: "battery.100")
+    let eWiFi = ItemDescriptor(
+      key: "com.apple.MenuBarAgent::id:com.apple.menuextra.wifi",
+      bundle: "com.apple.MenuBarAgent", name: "Wi-Fi", subLabel: "",
+      frame: CGRect(x: 1262, y: 5, width: 22, height: 22), isSystem: true, symbolName: "wifi")
+    let eLive = [eOneDrive, eTickTick, eCodex, eClash, eStats, eBat, eWiFi]
+    check(edgeLayout.changingRightEdgeX(fromPage: 0, toPage: 1, liveItems: eLive) == 1060)
+    // When a page-only app sits between Battery and Wi-Fi, only Wi-Fi stays stationary
+    let eClashRight = ItemDescriptor(
+      key: "com.follow.clash", bundle: "com.follow.clash", name: "FlClash",
+      subLabel: "", frame: CGRect(x: 1150, y: 4, width: 32, height: 24))
+    check(
+      edgeLayout.changingRightEdgeX(
+        fromPage: 0, toPage: 1,
+        liveItems: [eOneDrive, eTickTick, eCodex, eClashRight, eStats, eBat, eWiFi]
+      ) == 1262)
+    // When no stationary trailing pinned items exist, returns nil (full width fallback)
+    var noPinLayout = Layout([])
+    noPinLayout.assign("com.microsoft.OneDrive-mac", to: .page(0))
+    noPinLayout.assign("com.follow.clash", to: .page(1))
+    check(
+      noPinLayout.changingRightEdgeX(
+        fromPage: 0, toPage: 1, liveItems: [eOneDrive, eClash]
+      ) == nil)
+
     // Wheel gate tests
     var wheel = WheelGate()
     check(!wheel.accept(time: 0, delta: 1, onBar: false, momentum: false))

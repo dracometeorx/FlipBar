@@ -988,6 +988,47 @@ struct Layout: Equatable {
     return !live.intersection(tucked).isEmpty
   }
 
+  func changingRightEdgeX(
+    fromPage oldPage: Int,
+    toPage newPage: Int,
+    liveItems: [ItemDescriptor]
+  ) -> CGFloat? {
+    let oldOrder = resolvedItemOrder(for: .page(oldPage), liveItems: liveItems)
+    let newOrder = resolvedItemOrder(for: .page(newPage), liveItems: liveItems)
+
+    func trailingPinned(in order: [String]) -> Set<String> {
+      guard let lastNonPinned = order.lastIndex(where: { !isPinnedKey($0) }) else {
+        return Set(order)
+      }
+      return Set(order.suffix(from: lastNonPinned + 1))
+    }
+
+    let stationaryKeys = trailingPinned(in: oldOrder).intersection(trailingPinned(in: newOrder))
+    guard !stationaryKeys.isEmpty else { return nil }
+
+    var frameByKey: [String: CGRect] = [:]
+    for item in liveItems {
+      if let f = item.frame, f.width >= 6 {
+        frameByKey[item.key] = f
+      }
+    }
+
+    guard let minStationaryX = stationaryKeys.compactMap({ frameByKey[$0]?.minX }).min() else {
+      return nil
+    }
+
+    // Safety check: ensure no non-pinned item on either page extends past minStationaryX.
+    let oldIdx = pages.indices.contains(oldPage) ? oldPage : 0
+    let newIdx = pages.indices.contains(newPage) ? newPage : 0
+    let nonPinnedBundles = Set(pages[oldIdx].apps).union(pages[newIdx].apps)
+    for item in liveItems where nonPinnedBundles.contains(item.bundle) {
+      if let f = item.frame, f.width >= 6, f.maxX > minStationaryX + 2 {
+        return nil
+      }
+    }
+    return minStationaryX
+  }
+
   func navigablePageIndices(running: Set<String>, detected: Set<String>) -> [Int] {
     guard !pages.isEmpty else { return [] }
     let live = running.intersection(detected)
