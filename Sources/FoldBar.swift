@@ -5,6 +5,7 @@ import SwiftUI
   let store = Store()
   private lazy var settingsWindow = SettingsWindowController(store: store)
   private let pageHUD = PageFlipHUD()
+  private let barTransition = MenuBarTransition()
   private var item: NSStatusItem!
   private var focusItem: NSStatusItem?
   private var wheel = WheelGate()
@@ -158,28 +159,77 @@ import SwiftUI
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
       }
     } else if store.enabled && store.canEnable {
-      let prev = store.activePageIndex
-      store.toggleSwap()
-      if store.activePageIndex != prev {
-        let pos = store.navigablePagePosition()
-        pageHUD.show(
-          pageIndex: pos.index,
-          pageCount: pos.count,
-          pageName: store.activePageName,
-          direction: store.activePageIndex > prev ? 1 : -1,
-          boundaryHit: false,
-          animate: store.appearance.animateTransitions,
-          anchorFrame: item.isVisible ? item.button?.window?.frame : nil,
-          screen: item.button?.window?.screen
-        )
-      }
+      flipPageWithTransition(on: item.button?.window?.screen)
     } else {
       showSettings(store.trusted ? .icons : .permissions)
     }
   }
 
+  private func changingMenuBarMaxX(on screen: NSScreen?) -> CGFloat? {
+    let targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first
+    var maxX: CGFloat?
+    func consider(_ frame: CGRect?) {
+      guard let frame, frame.width >= 6 else { return }
+      if let s = targetScreen, (frame.maxX < s.frame.minX || frame.minX > s.frame.maxX) {
+        return
+      }
+      if let current = maxX {
+        if frame.maxX > current { maxX = frame.maxX }
+      } else {
+        maxX = frame.maxX
+      }
+    }
+    for entry in store.entries {
+      consider(entry.frame)
+    }
+    consider(ownStatusItemQuartzFrame())
+    return maxX
+  }
+
+  private func flipPageWithTransition(on screen: NSScreen?) {
+    barTransition.run(
+      screen: screen,
+      changingMaxX: changingMenuBarMaxX(on: screen),
+      animate: store.appearance.animateTransitions
+    ) { [weak self] in
+      guard let self else { return }
+      let prev = self.store.activePageIndex
+      self.store.toggleSwap()
+      if self.store.activePageIndex != prev {
+        let pos = self.store.navigablePagePosition()
+        self.pageHUD.show(
+          pageIndex: pos.index,
+          pageCount: pos.count,
+          pageName: self.store.activePageName,
+          animate: self.store.appearance.animateTransitions,
+          screen: screen
+        )
+      }
+    }
+  }
+
   @objc private func jumpToPage(_ sender: NSMenuItem) {
-    store.setActivePage(sender.tag)
+    let targetIndex = sender.tag
+    let screen = item.button?.window?.screen
+    barTransition.run(
+      screen: screen,
+      changingMaxX: changingMenuBarMaxX(on: screen),
+      animate: store.appearance.animateTransitions
+    ) { [weak self] in
+      guard let self else { return }
+      let prev = self.store.activePageIndex
+      self.store.setActivePage(targetIndex)
+      if self.store.activePageIndex != prev {
+        let pos = self.store.navigablePagePosition()
+        self.pageHUD.show(
+          pageIndex: pos.index,
+          pageCount: pos.count,
+          pageName: self.store.activePageName,
+          animate: self.store.appearance.animateTransitions,
+          screen: screen
+        )
+      }
+    }
   }
   @objc private func openGeneralSettings() { showSettings(.general) }
   @objc private func manage() { showSettings(.icons) }
@@ -331,25 +381,12 @@ import SwiftUI
       time: event.timestamp, delta: dy, onBar: hit,
       momentum: !event.momentumPhase.isEmpty)
     {
-      let prev = store.activePageIndex
-      store.toggleSwap()
-      if store.activePageIndex != prev {
-        let pos = store.navigablePagePosition()
-        pageHUD.show(
-          pageIndex: pos.index,
-          pageCount: pos.count,
-          pageName: store.activePageName,
-          direction: dy < 0 ? 1 : -1,
-          boundaryHit: false,
-          animate: store.appearance.animateTransitions,
-          anchorFrame: item.isVisible ? item.button?.window?.frame : nil,
-          screen: screen
-        )
-      }
+      flipPageWithTransition(on: screen)
     }
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    barTransition.hideImmediate()
     pageHUD.hideImmediate()
     swapIdle?.invalidate()
     swapIdle = nil
