@@ -952,6 +952,36 @@ struct Layout: Equatable {
     return resolvedItemOrder(for: .page(idx), liveItems: liveItems)
   }
 
+  func mergeVisibleAndOfflineKeys(
+    items: [ItemDescriptor],
+    for bucket: IconBucket
+  ) -> [String] {
+    let visibleSorted = items.filter { $0.frame != nil }.sorted {
+      ($0.frame?.midX ?? 0) < ($1.frame?.midX ?? 0)
+    }
+    let offline = items.filter { $0.frame == nil }
+    guard !offline.isEmpty else { return visibleSorted.map(\.key) }
+    guard case .page = bucket else {
+      return (visibleSorted + offline).map(\.key)
+    }
+    let offlinePage = offline.filter { !isPinnedKey($0.key) }.map(\.key)
+    let offlinePinned = offline.filter { isPinnedKey($0.key) }.map(\.key)
+    var result = visibleSorted.map(\.key)
+    if !offlinePage.isEmpty {
+      let insertIdx: Int
+      if let lastPageIdx = result.lastIndex(where: { !isPinnedKey($0) }) {
+        insertIdx = lastPageIdx + 1
+      } else {
+        insertIdx = 0
+      }
+      result.insert(contentsOf: offlinePage, at: insertIdx)
+    }
+    if !offlinePinned.isEmpty {
+      result.append(contentsOf: offlinePinned)
+    }
+    return result
+  }
+
   func hasAnyHiddenApps(running: Set<String>, detected: Set<String>) -> Bool {
     let live = running.intersection(detected)
     let tucked = Set(pages.dropFirst().flatMap(\.apps)).union(alwaysHidden)

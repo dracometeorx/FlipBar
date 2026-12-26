@@ -567,6 +567,45 @@ import Foundation
     check(paAfterUnpin.firstIndex(of: paStatsDisk.key)! < paAfterUnpin.firstIndex(of: paClash.key)!)
     check(paAfterUnpin.firstIndex(of: paStatsBat.key)! < paAfterUnpin.firstIndex(of: paClash.key)!)
 
+    // mergeVisibleAndOfflineKeys keeps offline page apps with page apps (never past Wi-Fi)
+    var mergeLayout = Layout([])
+    mergeLayout.assign("com.google.GeminiMacOS.launcher", to: .page(1))
+    mergeLayout.assign("com.follow.clash", to: .page(1))
+    mergeLayout.assign("com.TickTick.task.mac", to: .page(1))
+    mergeLayout.assign("com.openai.codex", to: .page(1))
+    let mFoldBar = ItemDescriptor(
+      key: Layout.own, bundle: Layout.own, name: "FoldBar", subLabel: "",
+      frame: CGRect(x: 900, y: 4, width: 24, height: 24), isSystem: true, symbolName: nil)
+    let mGemini = ItemDescriptor(
+      key: "com.google.GeminiMacOS.launcher", bundle: "com.google.GeminiMacOS.launcher",
+      name: "Gemini", subLabel: "", frame: CGRect(x: 930, y: 4, width: 28, height: 24))
+    let mClash = ItemDescriptor(
+      key: "com.follow.clash", bundle: "com.follow.clash", name: "FlClash", subLabel: "",
+      frame: CGRect(x: 970, y: 4, width: 28, height: 24))
+    let mTickTick = ItemDescriptor(
+      key: "com.TickTick.task.mac", bundle: "com.TickTick.task.mac", name: "TickTick",
+      subLabel: "", frame: CGRect(x: 1010, y: 4, width: 32, height: 24))
+    let mCodexOffline = ItemDescriptor(
+      key: "com.openai.codex", bundle: "com.openai.codex", name: "Codex", subLabel: "", frame: nil)
+    let mBattery = ItemDescriptor(
+      key: "com.apple.MenuBarAgent::id:com.apple.menuextra.battery",
+      bundle: "com.apple.MenuBarAgent", name: "电池", subLabel: "",
+      frame: CGRect(x: 1100, y: 5, width: 26, height: 22), isSystem: true, symbolName: "battery.100")
+    let mWiFi = ItemDescriptor(
+      key: "com.apple.MenuBarAgent::id:com.apple.menuextra.wifi",
+      bundle: "com.apple.MenuBarAgent", name: "Wi-Fi", subLabel: "",
+      frame: CGRect(x: 1240, y: 5, width: 22, height: 22), isSystem: true, symbolName: "wifi")
+    let mergedP2 = mergeLayout.mergeVisibleAndOfflineKeys(
+      items: [mFoldBar, mGemini, mClash, mTickTick, mCodexOffline, mBattery, mWiFi], for: .page(1))
+    check(
+      mergedP2 == [
+        mFoldBar.key, mGemini.key, mClash.key, mTickTick.key, mCodexOffline.key, mBattery.key,
+        mWiFi.key,
+      ])
+    let mergedOnlyPinned = mergeLayout.mergeVisibleAndOfflineKeys(
+      items: [mFoldBar, mBattery, mWiFi, mCodexOffline], for: .page(1))
+    check(mergedOnlyPinned == [mCodexOffline.key, mFoldBar.key, mBattery.key, mWiFi.key])
+
     // Wheel gate tests
     var wheel = WheelGate()
     check(!wheel.accept(time: 0, delta: 1, onBar: false, momentum: false))

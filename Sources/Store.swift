@@ -635,35 +635,81 @@ import SwiftUI
 
   func syncOrderFromMenuBar(for bucket: IconBucket) {
     let items = stripItems(for: bucket)
-    let visibleSorted = items.filter { $0.frame != nil }.sorted {
-      ($0.frame?.midX ?? 0) < ($1.frame?.midX ?? 0)
-    }
-    let remaining = items.filter { $0.frame == nil }
-    let merged = visibleSorted + remaining
+    let mergedKeys = layout.mergeVisibleAndOfflineKeys(items: items, for: bucket)
     if bucket == .page(0) {
-      for item in merged
+      for item in items
       where !item.isSystem && !SystemItemInfo.isSystemOrOwn(bundle: item.bundle)
         && !layout.isExplicitlyAssigned(item.bundle)
       {
         layout.assign(item.bundle, to: .page(0))
       }
     }
-    layout.setItemOrder(merged.map(\.key), for: bucket)
+    layout.setItemOrder(mergedKeys, for: bucket)
     save()
     reorderMessage = "已读取当前菜单栏的从左到右顺序。"
   }
 
   func syncCurrentMenuBarOrder() {
     guard trusted, !reordering else { return }
-    reorderMessage = "正在读取当前菜单栏顺序…"
+    reordering = true
+    reorderMessage = "正在读取全部页面当前菜单栏顺序…"
+
     Task { @MainActor [weak self] in
       guard let self else { return }
-      let fresh = await self.scanEntriesAndSystemNow()
-      if !fresh.thirdParty.isEmpty { self.entries = fresh.thirdParty }
-      if !fresh.system.isEmpty { self.systemEntries = fresh.system }
-      self.syncOrderFromMenuBar(for: .alwaysVisible)
-      self.syncOrderFromMenuBar(for: .page(self.activePageIndex))
-      self.appearanceChanged()
+      defer {
+        self.reordering = false
+        self.swapStateChanged()
+        self.appearanceChanged()
+      }
+
+      if self.enabled && self.canEnable {
+        let originalPage = self.activePageIndex
+        let running = self.runningIDs()
+        var pagesToVisit: [Int] = [originalPage]
+        for idx in self.layout.pages.indices where idx != originalPage {
+          if idx == 0 || !Set(self.layout.pages[idx].apps).intersection(running).isEmpty {
+            pagesToVisit.append(idx)
+          }
+        }
+
+        var syncedPages = 0
+        for idx in pagesToVisit {
+          if self.activePageIndex != idx {
+            self.activePageIndex = idx
+            self.updateVisibility()
+            self.swapStateChanged()
+            try? await Task.sleep(nanoseconds: 420_000_000)
+          }
+          let fresh = await self.scanEntriesAndSystemNow()
+          if !fresh.thirdParty.isEmpty { self.entries = fresh.thirdParty }
+          if !fresh.system.isEmpty { self.systemEntries = fresh.system }
+          if syncedPages == 0 {
+            self.syncOrderFromMenuBar(for: .alwaysVisible)
+          }
+          self.syncOrderFromMenuBar(for: .page(idx))
+          syncedPages += 1
+        }
+
+        if self.activePageIndex != originalPage {
+          self.activePageIndex = originalPage
+          self.updateVisibility()
+          self.swapStateChanged()
+          try? await Task.sleep(nanoseconds: 350_000_000)
+          let restored = await self.scanEntriesAndSystemNow()
+          if !restored.thirdParty.isEmpty { self.entries = restored.thirdParty }
+          if !restored.system.isEmpty { self.systemEntries = restored.system }
+        }
+        self.reorderMessage = "已读取全部 \(syncedPages) 个页面的当前菜单栏顺序。"
+      } else {
+        let fresh = await self.scanEntriesAndSystemNow()
+        if !fresh.thirdParty.isEmpty { self.entries = fresh.thirdParty }
+        if !fresh.system.isEmpty { self.systemEntries = fresh.system }
+        self.syncOrderFromMenuBar(for: .alwaysVisible)
+        for idx in self.layout.pages.indices {
+          self.syncOrderFromMenuBar(for: .page(idx))
+        }
+        self.reorderMessage = "已读取全部 \(self.layout.pages.count) 个页面的当前菜单栏顺序。"
+      }
     }
   }
 
