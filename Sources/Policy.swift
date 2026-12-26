@@ -324,7 +324,8 @@ struct Layout: Equatable {
       let name = trimmed.isEmpty ? "第 \(idx + 1) 页" : trimmed
       let id = page.id.isEmpty ? "page-\(idx + 1)" : page.id
       let cleanedApps = clean(page.apps)
-      let cleanedOrder = cleanKeys(page.itemOrder, allowedBundles: Set(cleanedApps))
+      let cleanedOrder = cleanKeys(
+        page.itemOrder, allowedBundles: Set(cleanedApps).union(alwaysVisible), allowSystem: true)
       return MenuPage(id: id, name: name, apps: cleanedApps, itemOrder: cleanedOrder)
     }
     while builtPages.count < 2 {
@@ -387,21 +388,67 @@ struct Layout: Equatable {
     }
   }
 
-  mutating func setItemOrder(_ keys: [String], for bucket: IconBucket) {
-    let allowed = Set(apps(in: bucket))
-    let allowSystem = (bucket == .alwaysVisible)
-    var seen = Set<String>()
-    let cleaned = keys.filter {
-      let b = ItemKey.bundle(from: $0)
-      let ok = allowed.contains(b) || (allowSystem && SystemItemInfo.isSystemOrOwn(bundle: b))
-      return ok && seen.insert($0).inserted
+  func isPinnedKey(_ key: String) -> Bool {
+    let b = ItemKey.bundle(from: key)
+    return alwaysVisible.contains(b) || SystemItemInfo.isSystemOrOwn(bundle: b)
+  }
+
+  private static func applyPinnedSubsequence(
+    _ orderedPinned: [String], to target: inout [String]
+  ) {
+    let presentSet = Set(orderedPinned)
+    let slots = target.indices.filter { presentSet.contains(target[$0]) }
+    guard slots.count >= 2 else { return }
+    let targetPinnedSet = Set(slots.map { target[$0] })
+    let replacement = orderedPinned.filter { targetPinnedSet.contains($0) }
+    guard replacement.count == slots.count else { return }
+    for (slotIdx, key) in zip(slots, replacement) {
+      target[slotIdx] = key
     }
+  }
+
+  private mutating func syncPinnedRelativeOrder(
+    from orderedKeys: [String], excludingPage: Int? = nil
+  ) {
+    let pinnedSeq = orderedKeys.filter { isPinnedKey($0) }
+    guard pinnedSeq.count >= 2 else { return }
+    if alwaysVisibleItemOrder.isEmpty {
+      alwaysVisibleItemOrder = pinnedSeq
+    } else {
+      for key in pinnedSeq where !alwaysVisibleItemOrder.contains(key) {
+        alwaysVisibleItemOrder.append(key)
+      }
+      Self.applyPinnedSubsequence(pinnedSeq, to: &alwaysVisibleItemOrder)
+    }
+    for i in pages.indices where i != excludingPage {
+      Self.applyPinnedSubsequence(pinnedSeq, to: &pages[i].itemOrder)
+    }
+  }
+
+  mutating func setItemOrder(_ keys: [String], for bucket: IconBucket) {
+    var seen = Set<String>()
     switch bucket {
     case .alwaysVisible:
+      let allowed = Set(alwaysVisible)
+      let cleaned = keys.filter {
+        let b = ItemKey.bundle(from: $0)
+        let ok = allowed.contains(b) || SystemItemInfo.isSystemOrOwn(bundle: b)
+        return ok && seen.insert($0).inserted
+      }
       alwaysVisibleItemOrder = cleaned
+      for i in pages.indices {
+        Self.applyPinnedSubsequence(cleaned, to: &pages[i].itemOrder)
+      }
     case .page(let idx):
       guard pages.indices.contains(idx) else { return }
+      let allowed = Set(pages[idx].apps).union(alwaysVisible)
+      let cleaned = keys.filter {
+        let b = ItemKey.bundle(from: $0)
+        let ok = allowed.contains(b) || SystemItemInfo.isSystemOrOwn(bundle: b)
+        return ok && seen.insert($0).inserted
+      }
       pages[idx].itemOrder = cleaned
+      syncPinnedRelativeOrder(from: cleaned, excludingPage: idx)
     case .alwaysHidden:
       break
     }
@@ -465,69 +512,70 @@ struct Layout: Equatable {
   }
 
   func resolvedItemOrder(for bucket: IconBucket, liveItems: [ItemDescriptor]) -> [String] {
-    let bucketApps = apps(in: bucket)
-    let includeSystem = (bucket == .alwaysVisible)
-    let liveSystemItems = includeSystem ? liveItems.filter { $0.isSystem || SystemItemInfo.isSystemOrOwn(key: $0.key) } : []
-    if bucketApps.isEmpty && liveSystemItems.isEmpty { return [] }
-    let bucketAppSet = Set(bucketApps)
-    let stored = storedItemOrder(for: bucket)
-
-    var liveByBundle: [String: [ItemDescriptor]] = [:]
-    var liveKeySet = Set<String>()
-    for item in liveItems
-    where bucketAppSet.contains(item.bundle)
-      || (includeSystem && (item.isSystem || SystemItemInfo.isSystemOrOwn(key: item.key)))
-    {
-      liveByBundle[item.bundle, default: []].append(item)
-      liveKeySet.insert(item.key)
-    }
-
-    var result: [String] = []
-    var seen = Set<String>()
-
-    // 1. Keep valid stored order keys (pinned third-party apps + live system/own items).
-    for key in stored {
-      let bundle = ItemKey.bundle(from: key)
-      let isSys = includeSystem && SystemItemInfo.isSystemOrOwn(bundle: bundle)
-      guard (bucketAppSet.contains(bundle) || isSys), !seen.contains(key) else { continue }
-      if isSys {
-        if liveKeySet.contains(key) {
-          result.append(key)
-          seen.insert(key)
-        }
-      } else {
-        let isLiveBundle = liveByBundle[bundle] != nil
-        if !isLiveBundle || liveKeySet.contains(key) {
-          result.append(key)
-          seen.insert(key)
-        }
+    var frameByKey: [String: CGRect] = [:]
+    for item in liveItems {
+      if let f = item.frame {
+        frameByKey[item.key] = f
       }
     }
 
-    // 2. Append any live third-party items not yet present in stored order.
-    for bundle in bucketApps {
-      if let liveForApp = liveByBundle[bundle] {
-        for item in liveForApp where !seen.contains(item.key) {
-          result.append(item.key)
-          seen.insert(item.key)
-        }
-      } else {
-        let hasAnyKey = result.contains { ItemKey.bundle(from: $0) == bundle }
-        if !hasAnyKey && !seen.contains(bundle) {
-          result.append(bundle)
-          seen.insert(bundle)
-        }
+    switch bucket {
+    case .alwaysVisible:
+      let bucketApps = alwaysVisible
+      let liveSystemItems = liveItems.filter {
+        $0.isSystem || SystemItemInfo.isSystemOrOwn(key: $0.key)
       }
-    }
+      if bucketApps.isEmpty && liveSystemItems.isEmpty { return [] }
+      let bucketAppSet = Set(bucketApps)
+      var liveByBundle: [String: [ItemDescriptor]] = [:]
+      var liveKeySet = Set<String>()
+      for item in liveItems
+      where bucketAppSet.contains(item.bundle)
+        || (item.isSystem || SystemItemInfo.isSystemOrOwn(key: item.key))
+      {
+        liveByBundle[item.bundle, default: []].append(item)
+        liveKeySet.insert(item.key)
+      }
 
-    // 3. Insert any movable system/own items not yet stored according to their live frame.midX.
-    if includeSystem {
-      var frameByKey: [String: CGRect] = [:]
-      for item in liveItems {
-        if let f = item.frame {
-          frameByKey[item.key] = f
+      var result: [String] = []
+      var seen = Set<String>()
+
+      // 1. Keep valid stored order keys (pinned third-party apps + live system/own items).
+      for key in alwaysVisibleItemOrder {
+        let bundle = ItemKey.bundle(from: key)
+        let isSys = SystemItemInfo.isSystemOrOwn(bundle: bundle)
+        guard (bucketAppSet.contains(bundle) || isSys), !seen.contains(key) else { continue }
+        if isSys {
+          if liveKeySet.contains(key) {
+            result.append(key)
+            seen.insert(key)
+          }
+        } else {
+          let isLiveBundle = liveByBundle[bundle] != nil
+          if !isLiveBundle || liveKeySet.contains(key) {
+            result.append(key)
+            seen.insert(key)
+          }
         }
       }
+
+      // 2. Append any live third-party items not yet present in stored order.
+      for bundle in bucketApps {
+        if let liveForApp = liveByBundle[bundle] {
+          for item in liveForApp where !seen.contains(item.key) {
+            result.append(item.key)
+            seen.insert(item.key)
+          }
+        } else {
+          let hasAnyKey = result.contains { ItemKey.bundle(from: $0) == bundle }
+          if !hasAnyKey && !seen.contains(bundle) {
+            result.append(bundle)
+            seen.insert(bundle)
+          }
+        }
+      }
+
+      // 3. Insert any movable system/own items not yet stored according to their live frame.midX.
       let sortedSys = liveSystemItems.sorted {
         ($0.frame?.midX ?? 0) < ($1.frame?.midX ?? 0)
       }
@@ -544,9 +592,145 @@ struct Layout: Equatable {
         }
         seen.insert(item.key)
       }
-    }
 
-    return result
+      return result
+
+    case .alwaysHidden:
+      if alwaysHidden.isEmpty { return [] }
+      let hiddenSet = Set(alwaysHidden)
+      var liveByBundle: [String: [ItemDescriptor]] = [:]
+      for item in liveItems where hiddenSet.contains(item.bundle) {
+        liveByBundle[item.bundle, default: []].append(item)
+      }
+      var result: [String] = []
+      var seen = Set<String>()
+      for bundle in alwaysHidden {
+        if let liveForApp = liveByBundle[bundle] {
+          for item in liveForApp where !seen.contains(item.key) {
+            result.append(item.key)
+            seen.insert(item.key)
+          }
+        } else if !seen.contains(bundle) {
+          result.append(bundle)
+          seen.insert(bundle)
+        }
+      }
+      return result
+
+    case .page(let idx):
+      guard pages.indices.contains(idx) else { return [] }
+      let pinnedOrder = resolvedItemOrder(for: .alwaysVisible, liveItems: liveItems)
+      let pinnedKeySet = Set(pinnedOrder)
+      let pageApps = pages[idx].apps
+      let pageAppSet = Set(pageApps)
+      if pageApps.isEmpty && pinnedOrder.isEmpty { return [] }
+
+      var liveByBundle: [String: [ItemDescriptor]] = [:]
+      var liveKeySet = Set<String>()
+      for item in liveItems where pageAppSet.contains(item.bundle) || pinnedKeySet.contains(item.key) {
+        liveByBundle[item.bundle, default: []].append(item)
+        liveKeySet.insert(item.key)
+      }
+
+      var result: [String] = []
+      var seen = Set<String>()
+
+      // Pass 1: keep valid keys from pages[idx].itemOrder (page apps + pinned items).
+      for key in pages[idx].itemOrder where !seen.contains(key) {
+        let bundle = ItemKey.bundle(from: key)
+        if pinnedKeySet.contains(key) {
+          result.append(key)
+          seen.insert(key)
+        } else if pageAppSet.contains(bundle) {
+          let isLiveBundle = liveByBundle[bundle] != nil
+          if !isLiveBundle || liveKeySet.contains(key) {
+            result.append(key)
+            seen.insert(key)
+          }
+        }
+      }
+
+      // Pass 2: ensure pinned keys already in result obey pinnedOrder's exact relative order.
+      let pinnedSlots = result.indices.filter { pinnedKeySet.contains(result[$0]) }
+      if pinnedSlots.count >= 2 {
+        let presentPinned = Set(pinnedSlots.map { result[$0] })
+        let ordered = pinnedOrder.filter { presentPinned.contains($0) }
+        if ordered.count == pinnedSlots.count {
+          for (slotIdx, key) in zip(pinnedSlots, ordered) {
+            result[slotIdx] = key
+          }
+        }
+      }
+
+      // Pass 3: insert any missing page-exclusive app keys.
+      var missingPageKeys: [String] = []
+      for bundle in pageApps {
+        if let liveForApp = liveByBundle[bundle] {
+          for item in liveForApp where !seen.contains(item.key) {
+            missingPageKeys.append(item.key)
+            seen.insert(item.key)
+          }
+        } else {
+          let hasAnyKey = result.contains { ItemKey.bundle(from: $0) == bundle }
+          if !hasAnyKey && !seen.contains(bundle) {
+            missingPageKeys.append(bundle)
+            seen.insert(bundle)
+          }
+        }
+      }
+      for key in missingPageKeys {
+        if let newFrame = frameByKey[key],
+          let insertIdx = result.firstIndex(where: { existingKey in
+            guard let existingFrame = frameByKey[existingKey] else { return false }
+            return existingFrame.midX > newFrame.midX
+          })
+        {
+          result.insert(key, at: insertIdx)
+        } else if let firstPinnedIdx = result.firstIndex(where: { pinnedKeySet.contains($0) }) {
+          result.insert(key, at: firstPinnedIdx)
+        } else {
+          result.append(key)
+        }
+      }
+
+      // Pass 4: insert any missing pinned keys respecting pinnedOrder bounds and live frame.midX.
+      for (pIdx, pKey) in pinnedOrder.enumerated() where !seen.contains(pKey) {
+        var lowerBound = 0
+        if pIdx > 0 {
+          for prevIdx in stride(from: pIdx - 1, through: 0, by: -1) {
+            if let pos = result.firstIndex(of: pinnedOrder[prevIdx]) {
+              lowerBound = pos + 1
+              break
+            }
+          }
+        }
+        var upperBound = result.count
+        if pIdx + 1 < pinnedOrder.count {
+          for nextIdx in (pIdx + 1)..<pinnedOrder.count {
+            if let pos = result.firstIndex(of: pinnedOrder[nextIdx]) {
+              upperBound = pos
+              break
+            }
+          }
+        }
+        upperBound = max(upperBound, lowerBound)
+        var insertIdx = upperBound
+        if let newFrame = frameByKey[pKey] {
+          for candidate in lowerBound..<upperBound {
+            if let existingFrame = frameByKey[result[candidate]],
+              existingFrame.midX > newFrame.midX
+            {
+              insertIdx = candidate
+              break
+            }
+          }
+        }
+        result.insert(pKey, at: insertIdx)
+        seen.insert(pKey)
+      }
+
+      return result
+    }
   }
 
   mutating func moveItem(
@@ -559,13 +743,14 @@ struct Layout: Equatable {
   }
 
   private mutating func syncAppsOrder(to itemOrder: [String], in bucket: IconBucket) {
+    let existing = apps(in: bucket)
+    let existingSet = Set(existing)
     var seen = Set<String>()
     let orderedBundles = itemOrder.compactMap { key -> String? in
       let b = ItemKey.bundle(from: key)
-      guard Self.eligible(b), seen.insert(b).inserted else { return nil }
+      guard existingSet.contains(b), seen.insert(b).inserted else { return nil }
       return b
     }
-    let existing = apps(in: bucket)
     let remaining = existing.filter { !seen.contains($0) }
     let merged = orderedBundles + remaining
     switch bucket {
@@ -581,14 +766,21 @@ struct Layout: Equatable {
 
   mutating func dropItem(
     _ draggedKey: String,
+    from sourceStrip: IconBucket? = nil,
     into targetBucket: IconBucket,
     before targetKey: String?,
     liveItems: [ItemDescriptor]
   ) {
-    // System items and FoldBar itself can only be reordered inside alwaysVisible.
+    // Case 1: System items and FoldBar itself can be reordered inside alwaysVisible or any single page strip.
     if SystemItemInfo.isSystemOrOwn(key: draggedKey) {
-      guard targetBucket == .alwaysVisible else { return }
-      var order = resolvedItemOrder(for: .alwaysVisible, liveItems: liveItems)
+      let allowedInPinned =
+        targetBucket == .alwaysVisible && (sourceStrip == nil || sourceStrip == .alwaysVisible)
+      let allowedInPage: Bool = {
+        if case .page = targetBucket { return sourceStrip == targetBucket }
+        return false
+      }()
+      guard allowedInPinned || allowedInPage else { return }
+      var order = resolvedItemOrder(for: targetBucket, liveItems: liveItems)
       guard let srcIdx = order.firstIndex(of: draggedKey) else { return }
       let movingKey = order.remove(at: srcIdx)
       if let targetKey, targetKey != movingKey, let dstIdx = order.firstIndex(of: targetKey) {
@@ -596,13 +788,41 @@ struct Layout: Equatable {
       } else {
         order.append(movingKey)
       }
-      setItemOrder(order, for: .alwaysVisible)
+      setItemOrder(order, for: targetBucket)
       return
     }
 
     let draggedBundle = ItemKey.bundle(from: draggedKey)
     guard Self.eligible(draggedBundle) else { return }
 
+    // Case 2: Pinned 3rd-party app.
+    if alwaysVisible.contains(draggedBundle) {
+      let isSameStrip =
+        (sourceStrip == targetBucket) || (sourceStrip == nil && targetBucket == .alwaysVisible)
+      if isSameStrip {
+        var order = resolvedItemOrder(for: targetBucket, liveItems: liveItems)
+        guard
+          let srcIdx = order.firstIndex(of: draggedKey)
+            ?? order.firstIndex(where: { ItemKey.bundle(from: $0) == draggedBundle })
+        else { return }
+        let movingKey = order.remove(at: srcIdx)
+        if let targetKey, targetKey != movingKey, let dstIdx = order.firstIndex(of: targetKey) {
+          order.insert(movingKey, at: dstIdx)
+        } else {
+          order.append(movingKey)
+        }
+        setItemOrder(order, for: targetBucket)
+        if targetBucket == .alwaysVisible {
+          syncAppsOrder(to: order, in: .alwaysVisible)
+        }
+        return
+      }
+      if case .page = sourceStrip, targetBucket != .alwaysHidden {
+        return
+      }
+    }
+
+    // Case 3: Non-pinned 3rd-party app, or explicit unpin of a pinned 3rd-party app.
     let sourceBucket = bucket(of: draggedBundle)
 
     // Materialize implicit Page 1 running apps whenever Page 1 is involved so slots stay stable.
@@ -701,7 +921,8 @@ struct Layout: Equatable {
     }
     let fallbackBundles = Set(pages[fallbackIndex].apps)
     for key in orphanedOrder
-    where fallbackBundles.contains(ItemKey.bundle(from: key))
+    where !isPinnedKey(key)
+      && fallbackBundles.contains(ItemKey.bundle(from: key))
       && !pages[fallbackIndex].itemOrder.contains(key)
     {
       pages[fallbackIndex].itemOrder.append(key)
@@ -725,11 +946,10 @@ struct Layout: Equatable {
     return combined.filter { runningDetected.contains($0) }
   }
 
-  // Left-to-right target sub-item key order for a page; alwaysVisible items stay on the right.
+  // Left-to-right target sub-item key order for a page (page apps + pinned items interleaved).
   func desiredItemOrder(forPage pageIndex: Int, liveItems: [ItemDescriptor]) -> [String] {
     let idx = pages.indices.contains(pageIndex) ? pageIndex : 0
     return resolvedItemOrder(for: .page(idx), liveItems: liveItems)
-      + resolvedItemOrder(for: .alwaysVisible, liveItems: liveItems)
   }
 
   func hasAnyHiddenApps(running: Set<String>, detected: Set<String>) -> Bool {

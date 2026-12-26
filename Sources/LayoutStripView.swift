@@ -17,7 +17,7 @@ struct MenuBarLayoutView: View {
         Image(systemName: "lightbulb")
           .font(.system(size: 13))
           .foregroundStyle(.secondary)
-        Text("提示：跨条拖拽即可分类或换页，条内左右拖拽调整顺序；系统图标（电池、Wi-Fi、输入法）和 FoldBar 可在「常驻区」内自由排布。")
+        Text("提示：每一页横条即顶部菜单栏的真实顺序，可直接把本页图标插在常驻图标（带 📌）之间；拖入顶部「常驻区」设为常驻，拖出取消常驻。")
           .font(.callout)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
@@ -85,8 +85,7 @@ struct MenuBarLayoutView: View {
         )
 
         Button {
-          store.syncOrderFromMenuBar(for: .alwaysVisible)
-          store.syncOrderFromMenuBar(for: .page(store.activePageIndex))
+          store.syncCurrentMenuBarOrder()
         } label: {
           Label("读取当前顺序", systemImage: "arrow.down.to.line")
         }
@@ -135,7 +134,7 @@ struct MenuBarLayoutView: View {
         stripSection(
           bucket: .alwaysVisible,
           title: "常驻区",
-          subtitle: "每一页都会显示 · 可与电池、Wi-Fi、输入法、FoldBar 混排",
+          subtitle: "每页必显成员 · 拖入设为常驻，拖出取消常驻",
           tint: Color(red: 0.14, green: 0.56, blue: 0.62),
           showSystemAnchor: true
         )
@@ -144,7 +143,7 @@ struct MenuBarLayoutView: View {
           stripSection(
             bucket: .page(idx),
             title: page.name,
-            subtitle: idx == 0 ? "默认显示页（闲置自动回到此页）" : "翻页显示（含常驻区图标）",
+            subtitle: idx == 0 ? "默认显示页 · 所见即实际顺序，可与常驻图标自由穿插" : "翻页预览（含常驻图标）· 所见即实际顺序",
             tint: Color(red: 0.16, green: 0.45, blue: 0.72),
             showSystemAnchor: true
           )
@@ -160,7 +159,7 @@ struct MenuBarLayoutView: View {
       }
       .padding(.top, 2)
 
-      Text("说明：控制中心与时钟为系统最右侧固定锚点。电池、Wi-Fi、输入法等系统图标及 FoldBar 仅可在「常驻区」内左右调整位置；多图标应用（如 Stats）跨条拖拽会整组跟随换页。")
+      Text("说明：控制中心与时钟为系统最右侧固定锚点。在任意页内调整常驻图标的相对顺序会自动同步到所有页面；多图标应用（如 Stats）跨区拖拽会整组跟随换页。")
         .font(.caption)
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
@@ -329,7 +328,7 @@ struct MenuBarLayoutView: View {
               }
 
               if showSystemAnchor {
-                systemTrailingAnchor(showPinnedBadge: bucket != .alwaysVisible && !store.layout.alwaysVisible.isEmpty)
+                systemTrailingAnchor()
               }
             }
             .padding(.horizontal, 10)
@@ -337,7 +336,7 @@ struct MenuBarLayoutView: View {
           }
         }
       }
-      .frame(height: 48)
+      .frame(height: 44)
       .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
       .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
       .onDrop(
@@ -350,21 +349,16 @@ struct MenuBarLayoutView: View {
   private var insertionMarker: some View {
     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
       .fill(Color.accentColor)
-      .frame(width: 3, height: 28)
+      .frame(width: 3, height: 24)
       .padding(.horizontal, 1)
   }
 
-  private func systemTrailingAnchor(showPinnedBadge: Bool) -> some View {
+  private func systemTrailingAnchor() -> some View {
     HStack(spacing: 6) {
       Rectangle()
         .fill(Color.primary.opacity(0.18))
-        .frame(width: 1, height: 22)
+        .frame(width: 1, height: 20)
         .padding(.horizontal, 3)
-      if showPinnedBadge {
-        Image(systemName: "pin.fill")
-          .font(.system(size: 10.5))
-          .help("常驻区图标紧接在此位置右侧")
-      }
       Image(systemName: "switch.2")
         .font(.system(size: 11.5))
       Text("9:41")
@@ -379,12 +373,18 @@ struct MenuBarLayoutView: View {
   private func iconChip(item: ItemDescriptor, bucket: IconBucket) -> some View {
     let entry = store.entries.first { $0.bundle == item.bundle }
     let isSys = item.isSystem || SystemItemInfo.isSystemOrOwn(bundle: item.bundle)
+    let actualBucket = store.layout.bucket(of: item.bundle)
+    let isPinned = isSys || actualBucket == .alwaysVisible
+    let showPinnedCue: Bool = {
+      if case .page = bucket { return isPinned }
+      return false
+    }()
     let running = store.isRunning(bundle: item.bundle)
     let query = store.settingsSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
     let hasQuery = !query.isEmpty
     let isMatch = hasQuery && IconFilter.matches(name: item.displayName, bundle: item.bundle, query: query)
     let hovered = store.hoveredRowID == "chip-\(item.key)"
-    let isDragging = store.draggingItemKey == item.key
+    let isDragging = store.draggingItemKey == item.key && store.draggingSourceBucket == bucket
     let liveImg: NSImage? = isSys
       ? nil
       : store.liveIcon(
@@ -402,67 +402,85 @@ struct MenuBarLayoutView: View {
       }
       return item.symbolName ?? "macwindow"
     }()
+    let showSysText = isSys && item.bundle != Layout.own && (item.symbolName == nil || item.symbolName == "macwindow")
+    let pinnedTint = Color(red: 0.14, green: 0.56, blue: 0.62)
 
-    return HStack(spacing: 4) {
+    return HStack(spacing: 3) {
       if isSys {
         Image(systemName: sysSymbol)
           .font(.system(size: 13.5, weight: .medium))
           .foregroundStyle(item.bundle == Layout.own ? Color.accentColor : Color.primary)
-        Text(item.name)
-          .font(.system(size: 10, weight: .medium))
-          .lineLimit(1)
+          .frame(width: 20, height: 20)
+        if showSysText {
+          Text(String(item.name.prefix(5)))
+            .font(.system(size: 9, weight: .medium))
+            .lineLimit(1)
+        }
       } else {
         if let liveImg {
           Image(nsImage: liveImg)
             .interpolation(.high)
             .resizable()
             .scaledToFit()
-            .frame(maxWidth: 30, maxHeight: 20)
-            .frame(height: 20)
+            .frame(maxWidth: 26, maxHeight: 18)
+            .frame(height: 18)
         } else if let fallbackAppIcon {
           Image(nsImage: fallbackAppIcon)
             .resizable()
             .scaledToFit()
-            .frame(width: 22, height: 22)
+            .frame(width: 20, height: 20)
         } else {
           Image(systemName: "app.dashed")
             .resizable()
             .scaledToFit()
-            .frame(width: 20, height: 20)
+            .frame(width: 18, height: 18)
             .foregroundStyle(.secondary)
         }
         if !item.subLabel.isEmpty {
-          Text(String(item.subLabel.prefix(7)))
-            .font(.system(size: 10, weight: .medium))
+          Text(String(item.subLabel.prefix(6)))
+            .font(.system(size: 9, weight: .medium))
             .lineLimit(1)
         }
       }
     }
-    .padding(.horizontal, isSys ? 7 : 6)
-    .frame(height: 34)
+    .padding(.horizontal, 5)
+    .frame(minWidth: 30, minHeight: 30)
+    .frame(height: 30)
     .background(
       isMatch
         ? Color.accentColor.opacity(0.28)
-        : (isSys
-          ? Color.primary.opacity(hovered ? 0.16 : 0.06)
-          : Color.primary.opacity(hovered ? 0.16 : 0.09)),
-      in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        : (showPinnedCue
+          ? pinnedTint.opacity(hovered ? 0.24 : 0.12)
+          : (isSys
+            ? Color.primary.opacity(hovered ? 0.16 : 0.06)
+            : Color.primary.opacity(hovered ? 0.16 : 0.09))),
+      in: RoundedRectangle(cornerRadius: 7, style: .continuous)
     )
     .overlay(
-      RoundedRectangle(cornerRadius: 8, style: .continuous)
+      RoundedRectangle(cornerRadius: 7, style: .continuous)
         .strokeBorder(
           isMatch
             ? Color.accentColor
-            : (hovered
-              ? Color.primary.opacity(0.28)
-              : (isSys ? Color.primary.opacity(0.14) : Color.primary.opacity(0.1))),
+            : (showPinnedCue
+              ? pinnedTint.opacity(hovered ? 0.55 : 0.36)
+              : (hovered
+                ? Color.primary.opacity(0.28)
+                : (isSys ? Color.primary.opacity(0.14) : Color.primary.opacity(0.1)))),
           style: running
             ? StrokeStyle(lineWidth: isMatch ? 1.5 : 0.75)
             : StrokeStyle(lineWidth: 0.9, dash: [3, 2])
         )
     )
+    .overlay(alignment: .topTrailing) {
+      if showPinnedCue {
+        Image(systemName: "pin.fill")
+          .font(.system(size: 6.5))
+          .foregroundStyle(pinnedTint.opacity(0.85))
+          .padding(2)
+      }
+    }
     .opacity(isDragging ? 0.35 : (hasQuery && !isMatch ? 0.25 : (running ? 1.0 : 0.52)))
-    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     .onHover { inside in
       if inside {
         store.hoveredRowID = "chip-\(item.key)"
@@ -472,13 +490,15 @@ struct MenuBarLayoutView: View {
     }
     .help(
       isSys
-        ? "\(item.name)（系统/常驻图标）\n可在「常驻区」内左右拖拽调整位置"
-        : (running
-          ? "\(item.displayName)\n\(item.bundle)\n拖拽排序/换页 · 右键快捷移至"
-          : "\(item.displayName)（离线）\n\(item.bundle)\n拖拽排序/换页 · 右键快捷移至")
+        ? "\(item.name)（系统/常驻）\n左右拖拽调整顺序（全页同步）"
+        : (showPinnedCue
+          ? "\(item.displayName)（常驻）\n页内拖拽调整穿插位置；从顶部「常驻区」拖出或右键可取消常驻"
+          : (running
+            ? "\(item.displayName)\n\(item.bundle)\n拖拽排序/换页 · 右键快捷移至"
+            : "\(item.displayName)（离线）\n\(item.bundle)\n拖拽排序/换页 · 右键快捷移至"))
     )
     .onDrag {
-      store.beginDrag(item.key)
+      store.beginDrag(item.key, from: bucket)
       return NSItemProvider(object: item.key as NSString)
     }
     .onDrop(
@@ -507,10 +527,10 @@ struct MenuBarLayoutView: View {
         Button {
           store.assign(item.bundle, to: .alwaysVisible)
         } label: {
-          if bucket == .alwaysVisible {
-            Label("常驻区（右侧）", systemImage: "checkmark")
+          if actualBucket == .alwaysVisible {
+            Label("常驻区（全页显示）", systemImage: "checkmark")
           } else {
-            Text("移至常驻区（右侧）")
+            Text("移至常驻区（全页显示）")
           }
         }
         Divider()
@@ -518,7 +538,7 @@ struct MenuBarLayoutView: View {
           Button {
             store.assign(item.bundle, to: .page(idx))
           } label: {
-            if bucket == .page(idx) {
+            if actualBucket == .page(idx) {
               Label(page.name, systemImage: "checkmark")
             } else {
               Text("移至 \(page.name)")
@@ -529,7 +549,7 @@ struct MenuBarLayoutView: View {
         Button {
           store.assign(item.bundle, to: .alwaysHidden)
         } label: {
-          if bucket == .alwaysHidden {
+          if actualBucket == .alwaysHidden {
             Label("始终隐藏区", systemImage: "checkmark")
           } else {
             Text("移至始终隐藏区")
@@ -547,28 +567,21 @@ private struct StripDropDelegate: DropDelegate {
 
   func validateDrop(info: DropInfo) -> Bool {
     MainActor.assumeIsolated {
-      guard let draggedKey = store.draggingItemKey else { return false }
-      if SystemItemInfo.isSystemOrOwn(key: draggedKey) && bucket != .alwaysVisible {
-        return false
-      }
-      return true
+      store.canDrop(into: bucket)
     }
   }
 
   func dropEntered(info: DropInfo) {
     MainActor.assumeIsolated {
-      guard let draggedKey = store.draggingItemKey else { return }
-      if SystemItemInfo.isSystemOrOwn(key: draggedKey) && bucket != .alwaysVisible { return }
+      guard store.canDrop(into: bucket) else { return }
       store.updateDropTarget(bucket: bucket, beforeKey: beforeKey)
     }
   }
 
   func dropUpdated(info: DropInfo) -> DropProposal? {
     MainActor.assumeIsolated {
-      guard let draggedKey = store.draggingItemKey else { return DropProposal(operation: .cancel) }
-      if SystemItemInfo.isSystemOrOwn(key: draggedKey) && bucket != .alwaysVisible {
-        return DropProposal(operation: .forbidden)
-      }
+      guard store.draggingItemKey != nil else { return DropProposal(operation: .cancel) }
+      guard store.canDrop(into: bucket) else { return DropProposal(operation: .forbidden) }
       store.updateDropTarget(bucket: bucket, beforeKey: beforeKey)
       return DropProposal(operation: .move)
     }

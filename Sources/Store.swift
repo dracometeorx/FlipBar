@@ -43,6 +43,7 @@ import SwiftUI
   @Published var hoveredTileID: String?
   @Published var hoveredRowID: String?
   @Published var draggingItemKey: String?
+  @Published var draggingSourceBucket: IconBucket?
   @Published var dropTargetBucket: IconBucket?
   @Published var dropTargetKey: String?
   @Published var active = false
@@ -540,7 +541,18 @@ import SwiftUI
       let explicit = layout.allExplicitIDs()
       for desc in entries.map(\.descriptor)
       where !explicit.contains(desc.bundle) && !existingKeys.contains(desc.key) {
-        list.append(desc)
+        if let newFrame = desc.frame,
+          let insertIdx = list.firstIndex(where: { existing in
+            guard let ef = existing.frame else { return false }
+            return ef.midX > newFrame.midX
+          })
+        {
+          list.insert(desc, at: insertIdx)
+        } else if let firstPinnedIdx = list.firstIndex(where: { layout.isPinnedKey($0.key) }) {
+          list.insert(desc, at: firstPinnedIdx)
+        } else {
+          list.append(desc)
+        }
       }
     }
     return list
@@ -553,8 +565,30 @@ import SwiftUI
     return apps.contains { $0.bundleIdentifier == bundle && !$0.isTerminated }
   }
 
-  func beginDrag(_ itemKey: String) {
+  func beginDrag(_ itemKey: String, from bucket: IconBucket) {
     draggingItemKey = itemKey
+    draggingSourceBucket = bucket
+  }
+
+  func canDrop(into targetBucket: IconBucket) -> Bool {
+    guard let draggedKey = draggingItemKey else { return false }
+    if SystemItemInfo.isSystemOrOwn(key: draggedKey) {
+      let allowedInPinned =
+        targetBucket == .alwaysVisible
+        && (draggingSourceBucket == nil || draggingSourceBucket == .alwaysVisible)
+      let allowedInPage: Bool = {
+        if case .page = targetBucket { return draggingSourceBucket == targetBucket }
+        return false
+      }()
+      return allowedInPinned || allowedInPage
+    }
+    let bundle = ItemKey.bundle(from: draggedKey)
+    if layout.alwaysVisible.contains(bundle) {
+      if draggingSourceBucket == targetBucket { return true }
+      if case .page = draggingSourceBucket, targetBucket != .alwaysHidden { return false }
+      return true
+    }
+    return true
   }
 
   func updateDropTarget(bucket: IconBucket?, beforeKey: String?) {
@@ -573,6 +607,7 @@ import SwiftUI
 
   func endDrag() {
     draggingItemKey = nil
+    draggingSourceBucket = nil
     dropTargetBucket = nil
     dropTargetKey = nil
   }
@@ -580,7 +615,13 @@ import SwiftUI
   @discardableResult
   func performDrop(into bucket: IconBucket, before targetKey: String?) -> Bool {
     guard let draggedKey = draggingItemKey else { return false }
-    layout.dropItem(draggedKey, into: bucket, before: targetKey, liveItems: liveDescriptors)
+    layout.dropItem(
+      draggedKey,
+      from: draggingSourceBucket,
+      into: bucket,
+      before: targetKey,
+      liveItems: liveDescriptors
+    )
     save()
     endDrag()
     if !layout.hasAnyHiddenApps(running: runningIDs(), detected: Set(entries.map(\.bundle))) {
@@ -600,13 +641,30 @@ import SwiftUI
     let remaining = items.filter { $0.frame == nil }
     let merged = visibleSorted + remaining
     if bucket == .page(0) {
-      for item in merged where !layout.isExplicitlyAssigned(item.bundle) {
+      for item in merged
+      where !item.isSystem && !SystemItemInfo.isSystemOrOwn(bundle: item.bundle)
+        && !layout.isExplicitlyAssigned(item.bundle)
+      {
         layout.assign(item.bundle, to: .page(0))
       }
     }
     layout.setItemOrder(merged.map(\.key), for: bucket)
     save()
     reorderMessage = "已读取当前菜单栏的从左到右顺序。"
+  }
+
+  func syncCurrentMenuBarOrder() {
+    guard trusted, !reordering else { return }
+    reorderMessage = "正在读取当前菜单栏顺序…"
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      let fresh = await self.scanEntriesAndSystemNow()
+      if !fresh.thirdParty.isEmpty { self.entries = fresh.thirdParty }
+      if !fresh.system.isEmpty { self.systemEntries = fresh.system }
+      self.syncOrderFromMenuBar(for: .alwaysVisible)
+      self.syncOrderFromMenuBar(for: .page(self.activePageIndex))
+      self.appearanceChanged()
+    }
   }
 
   func addPage() {

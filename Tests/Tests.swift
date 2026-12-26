@@ -471,6 +471,102 @@ import Foundation
       visibleItems: curSys, desiredOrder: desiredSys, safeMinX: 825)!
     check(sysMove.key == sysBattery.key)
 
+    // Plan A: Interleaved pinned & page ordering + cross-page pinned relative order sync
+    var pa = Layout([])
+    pa.assign("eu.exelban.Stats", to: .alwaysVisible)
+    pa.assign("com.microsoft.OneDrive-mac", to: .page(0))
+    pa.assign("com.follow.clash", to: .page(1))
+    let paFoldBar = ItemDescriptor(
+      key: Layout.own, bundle: Layout.own, name: "FoldBar", subLabel: "",
+      frame: CGRect(x: 900, y: 4, width: 24, height: 24), isSystem: true, symbolName: nil)
+    let paOneDrive = ItemDescriptor(
+      key: "com.microsoft.OneDrive-mac", bundle: "com.microsoft.OneDrive-mac", name: "OneDrive",
+      subLabel: "", frame: CGRect(x: 940, y: 4, width: 26, height: 24))
+    let paClash = ItemDescriptor(
+      key: "com.follow.clash", bundle: "com.follow.clash", name: "FlClash",
+      subLabel: "", frame: CGRect(x: 940, y: 4, width: 26, height: 24))
+    let paStatsDisk = ItemDescriptor(
+      key: "eu.exelban.Stats::title:Disk", bundle: "eu.exelban.Stats", name: "Stats",
+      subLabel: "Disk", frame: CGRect(x: 1020, y: 4, width: 60, height: 24))
+    let paBattery = ItemDescriptor(
+      key: "com.apple.MenuBarAgent::id:com.apple.menuextra.battery",
+      bundle: "com.apple.MenuBarAgent", name: "电池", subLabel: "",
+      frame: CGRect(x: 1100, y: 5, width: 26, height: 22), isSystem: true, symbolName: "battery.100")
+    let paStatsBat = ItemDescriptor(
+      key: "eu.exelban.Stats::title:Battery", bundle: "eu.exelban.Stats", name: "Stats",
+      subLabel: "Battery", frame: CGRect(x: 1140, y: 4, width: 27, height: 24))
+    let paInput = ItemDescriptor(
+      key: "com.apple.TextInputMenuAgent", bundle: "com.apple.TextInputMenuAgent", name: "输入法",
+      subLabel: "", frame: CGRect(x: 1180, y: 4, width: 40, height: 24), isSystem: true,
+      symbolName: "character.textbox")
+    let paWiFi = ItemDescriptor(
+      key: "com.apple.MenuBarAgent::id:com.apple.menuextra.wifi",
+      bundle: "com.apple.MenuBarAgent", name: "Wi-Fi", subLabel: "",
+      frame: CGRect(x: 1240, y: 5, width: 22, height: 22), isSystem: true, symbolName: "wifi")
+    let paLive = [paFoldBar, paOneDrive, paClash, paStatsDisk, paBattery, paStatsBat, paInput, paWiFi]
+
+    // 1. Interleaved order on Page 1 matches live positions (OneDrive between FoldBar and Stats Disk)
+    let paPage0 = pa.resolvedItemOrder(for: .page(0), liveItems: paLive)
+    check(
+      paPage0 == [
+        paFoldBar.key, paOneDrive.key, paStatsDisk.key, paBattery.key, paStatsBat.key, paInput.key,
+        paWiFi.key,
+      ])
+    check(pa.desiredItemOrder(forPage: 0, liveItems: paLive) == paPage0)
+
+    // Save interleaved order explicitly on both pages
+    pa.setItemOrder(paPage0, for: .page(0))
+    let paPage1Initial = [
+      paFoldBar.key, paClash.key, paStatsDisk.key, paBattery.key, paStatsBat.key, paInput.key,
+      paWiFi.key,
+    ]
+    pa.setItemOrder(paPage1Initial, for: .page(1))
+
+    // 2. Drag Wi-Fi before Battery inside Page 2 -> syncs pinned order across alwaysVisible & Page 1
+    pa.dropItem(paWiFi.key, from: .page(1), into: .page(1), before: paBattery.key, liveItems: paLive)
+    check(
+      pa.resolvedItemOrder(for: .page(1), liveItems: paLive) == [
+        paFoldBar.key, paClash.key, paStatsDisk.key, paWiFi.key, paBattery.key, paStatsBat.key,
+        paInput.key,
+      ])
+    check(
+      pa.resolvedItemOrder(for: .page(0), liveItems: paLive) == [
+        paFoldBar.key, paOneDrive.key, paStatsDisk.key, paWiFi.key, paBattery.key, paStatsBat.key,
+        paInput.key,
+      ])
+    let avOrder = pa.resolvedItemOrder(for: .alwaysVisible, liveItems: paLive)
+    check(avOrder.firstIndex(of: paWiFi.key)! < avOrder.firstIndex(of: paBattery.key)!)
+
+    // 3. Drag pinned Stats Disk within Page 1 before OneDrive -> reorders & stays pinned, never leaks into pages[0].apps
+    pa.dropItem(paStatsDisk.key, from: .page(0), into: .page(0), before: paOneDrive.key, liveItems: paLive)
+    check(pa.bucket(of: "eu.exelban.Stats") == .alwaysVisible)
+    check(!pa.pages[0].apps.contains("eu.exelban.Stats"))
+    check(
+      pa.resolvedItemOrder(for: .page(0), liveItems: paLive) == [
+        paFoldBar.key, paStatsDisk.key, paOneDrive.key, paWiFi.key, paBattery.key, paStatsBat.key,
+        paInput.key,
+      ])
+
+    // 4. Snapshot round-trip preserves interleaved page itemOrder with system & pinned keys
+    let paSnapData = try! JSONEncoder().encode(pa.snapshot)
+    let paRestored = Layout(snapshot: try! JSONDecoder().decode(LayoutSnapshot.self, from: paSnapData))
+    check(
+      paRestored.resolvedItemOrder(for: .page(0), liveItems: paLive) == [
+        paFoldBar.key, paStatsDisk.key, paOneDrive.key, paWiFi.key, paBattery.key, paStatsBat.key,
+        paInput.key,
+      ])
+
+    // 5. Drag pinned Stats Disk from Page 1 into Page 2 -> refused (stays pinned)
+    pa.dropItem(paStatsDisk.key, from: .page(0), into: .page(1), before: paClash.key, liveItems: paLive)
+    check(pa.bucket(of: "eu.exelban.Stats") == .alwaysVisible)
+
+    // 6. Drag pinned Stats Disk from alwaysVisible into Page 2 -> unpins & moves all sibling sub-items to Page 2
+    pa.dropItem(paStatsDisk.key, from: .alwaysVisible, into: .page(1), before: paClash.key, liveItems: paLive)
+    check(pa.bucket(of: "eu.exelban.Stats") == .page(1))
+    let paAfterUnpin = pa.resolvedItemOrder(for: .page(1), liveItems: paLive)
+    check(paAfterUnpin.firstIndex(of: paStatsDisk.key)! < paAfterUnpin.firstIndex(of: paClash.key)!)
+    check(paAfterUnpin.firstIndex(of: paStatsBat.key)! < paAfterUnpin.firstIndex(of: paClash.key)!)
+
     // Wheel gate tests
     var wheel = WheelGate()
     check(!wheel.accept(time: 0, delta: 1, onBar: false, momentum: false))
