@@ -4,6 +4,7 @@ import SwiftUI
 @main @MainActor final class FoldBar: NSObject, NSApplicationDelegate, NSPopoverDelegate {
   let store = Store()
   let panel = NSPopover()
+  private lazy var settingsWindow = SettingsWindowController(store: store)
   private var item: NSStatusItem!
   private var focusItem: NSStatusItem?
   private var wheel = WheelGate()
@@ -25,7 +26,9 @@ import SwiftUI
     app.delegate = delegate
     withExtendedLifetime(delegate) { app.run() }
   }
+
   func applicationDidFinishLaunching(_ notification: Notification) {
+    installMainMenu()
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.autosaveName = "FoldBar"
     if let button = item.button {
@@ -48,23 +51,68 @@ import SwiftUI
     store.appearanceChanged = { [weak self] in self?.updateStatusButton() }
     store.focusChanged = { [weak self] in self?.updateFocusStatusItem() }
     store.swapStateChanged = { [weak self] in self?.syncSwapMonitor() }
+    store.openSettingsWindow = { [weak self] section in self?.showSettings(section) }
     store.start()
     updateStatusButton()
     updateFocusStatusItem()
     installScroll()
     if !store.trusted || store.layout.order.isEmpty {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.open() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        self?.showSettings(self?.store.trusted == true ? .icons : .permissions)
+      }
     }
   }
+
+  private func installMainMenu() {
+    let mainMenu = NSMenu()
+
+    let appMenuItem = NSMenuItem()
+    let appMenu = NSMenu()
+    let prefsItem = appMenu.addItem(
+      withTitle: "设置…", action: #selector(openGeneralSettings), keyEquivalent: ",")
+    prefsItem.target = self
+    appMenu.addItem(.separator())
+    let quitItem = appMenu.addItem(
+      withTitle: "退出 FoldBar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    quitItem.target = NSApp
+    appMenuItem.submenu = appMenu
+    mainMenu.addItem(appMenuItem)
+
+    let editMenuItem = NSMenuItem()
+    let editMenu = NSMenu(title: "编辑")
+    editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+    editMenu.addItem(.separator())
+    editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    editMenuItem.submenu = editMenu
+    mainMenu.addItem(editMenuItem)
+
+    let windowMenuItem = NSMenuItem()
+    let windowMenu = NSMenu(title: "窗口")
+    windowMenu.addItem(
+      withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    windowMenuItem.submenu = windowMenu
+    mainMenu.addItem(windowMenuItem)
+
+    NSApp.mainMenu = mainMenu
+  }
+
+  private func showSettings(_ section: SettingsSection) {
+    panel.performClose(nil)
+    if store.swapped { store.setSwapped(false) }
+    settingsWindow.show(section: section)
+  }
+
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
     if store.swapped { store.setSwapped(false) }
     store.setEnabled(false)
-    store.managerTab = .apps
-    store.editing = true
-    open()
+    showSettings(.icons)
     return false
   }
+
   @objc private func clicked() {
     if NSApp.currentEvent?.type == .rightMouseUp
       || NSApp.currentEvent?.modifierFlags.contains(.control) == true
@@ -87,6 +135,9 @@ import SwiftUI
         panelItem.target = self
       }
       menu.addItem(.separator())
+      let settingsItem = menu.addItem(
+        withTitle: "打开设置…", action: #selector(openGeneralSettings), keyEquivalent: ",")
+      settingsItem.target = self
       let manageItem = menu.addItem(
         withTitle: "管理图标…", action: #selector(manage), keyEquivalent: "")
       manageItem.target = self
@@ -111,7 +162,7 @@ import SwiftUI
         enableItem.isEnabled = store.canEnable
       }
       let quitItem = menu.addItem(
-        withTitle: "退出 FoldBar", action: #selector(quit), keyEquivalent: "")
+        withTitle: "退出 FoldBar", action: #selector(quit), keyEquivalent: "q")
       quitItem.target = self
       if let button = item.button {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
@@ -121,35 +172,26 @@ import SwiftUI
     } else if store.isSwapMode && store.enabled && store.canEnable {
       store.toggleSwap()
     } else if Date().timeIntervalSince(lastDismiss) > 0.18 {
-      store.editing = false
       open()
     }
   }
+
   @objc private func useGridMode() { store.setPanelStyle(.grid) }
   @objc private func useBarMode() { store.setPanelStyle(.bar) }
   @objc private func useSwapMode() { store.setPanelStyle(.swap) }
   @objc private func openPanelView() {
     if store.swapped { store.setSwapped(false) }
-    store.editing = false
     open()
   }
-  @objc private func manage() {
-    if store.swapped { store.setSwapped(false) }
-    store.managerTab = .apps
-    store.editing = true
-    open()
-  }
-  @objc private func openAppearance() {
-    if store.swapped { store.setSwapped(false) }
-    store.managerTab = .appearance
-    store.editing = true
-    open()
-  }
+  @objc private func openGeneralSettings() { showSettings(.general) }
+  @objc private func manage() { showSettings(.icons) }
+  @objc private func openAppearance() { showSettings(.appearance) }
   @objc private func recaptureIcons() { store.recaptureLiveIcons() }
   @objc private func focusClicked() { store.openFocus() }
   @objc private func enableHiding() { store.setEnabled(true) }
   @objc private func restore() { store.setEnabled(false) }
   @objc private func quit() { NSApp.terminate(nil) }
+
   private func updateFocusStatusItem() {
     let shouldShow = store.active && store.appearance.showFocusProxy && store.focusInfo.isActive
     if shouldShow {
@@ -182,6 +224,7 @@ import SwiftUI
       focusItem = nil
     }
   }
+
   private func updateStatusButton() {
     guard let button = item?.button else { return }
     panel.animates = store.appearance.animateTransitions
@@ -207,6 +250,7 @@ import SwiftUI
       enabled: store.enabled, active: isActive, hiddenCount: count, swapped: store.swapped)
     updateFocusStatusItem()
   }
+
   private func isPointInMenuBar(_ loc: NSPoint) -> Bool {
     guard let screen = NSScreen.screens.first(where: { $0.frame.contains(loc) }) else {
       return false
@@ -214,6 +258,7 @@ import SwiftUI
     let band = max(screen.safeAreaInsets.top, NSStatusBar.system.thickness) + 6
     return loc.y >= screen.frame.maxY - band
   }
+
   private func syncSwapMonitor() {
     swapIdle?.invalidate()
     swapIdle = nil
@@ -243,6 +288,7 @@ import SwiftUI
     }
     updateStatusButton()
   }
+
   private func closeWithoutAnimation() {
     guard panel.isShown else { return }
     let previous = panel.animates
@@ -250,6 +296,7 @@ import SwiftUI
     panel.performClose(nil)
     panel.animates = previous
   }
+
   func open() {
     guard let b = item.button else { return }
     let visibleWidth = b.window?.screen?.visibleFrame.width ?? 600
@@ -288,8 +335,9 @@ import SwiftUI
       return event
     }
   }
+
   private func checkIdle() {
-    guard !store.editing && store.autoClose && Date().timeIntervalSince(lastTouch) >= 15 else {
+    guard store.autoClose && Date().timeIntervalSince(lastTouch) >= 15 else {
       return
     }
     if let frame = panel.contentViewController?.view.window?.frame,
@@ -299,10 +347,10 @@ import SwiftUI
     }
     panel.performClose(nil)
   }
+
   func popoverDidClose(_ notification: Notification) {
     lastDismiss = Date()
     store.hoveredTileID = nil
-    store.hoveredRowID = nil
     idle?.invalidate()
     idle = nil
     liveTimer?.invalidate()
@@ -313,6 +361,7 @@ import SwiftUI
     }
     updateStatusButton()
   }
+
   private func installScroll() {
     if let globalScroll {
       NSEvent.removeMonitor(globalScroll)
@@ -331,6 +380,7 @@ import SwiftUI
       return $0
     }
   }
+
   private func onWheel(_ event: NSEvent) {
     let loc = NSEvent.mouseLocation
     guard !panel.isShown, let screen = NSScreen.screens.first(where: { $0.frame.contains(loc) })
@@ -346,11 +396,11 @@ import SwiftUI
       if store.isSwapMode && store.enabled && store.canEnable {
         store.toggleSwap()
       } else {
-        store.editing = false
         open()
       }
     }
   }
+
   func applicationWillTerminate(_ notification: Notification) {
     idle?.invalidate()
     liveTimer?.invalidate()

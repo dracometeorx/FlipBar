@@ -1,0 +1,45 @@
+import AppKit
+import SwiftUI
+
+@MainActor final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+  private let store: Store
+
+  init(store: Store) {
+    self.store = store
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 780, height: 540),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered,
+      defer: false
+    )
+    window.title = "FoldBar 设置"
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.minSize = NSSize(width: 680, height: 480)
+    window.isReleasedWhenClosed = false
+    window.tabbingMode = .disallowed
+    window.toolbarStyle = .unified
+    window.contentViewController = NSHostingController(rootView: SettingsView(store: store))
+    window.center()
+    window.setFrameAutosaveName("FoldBarSettingsWindow")
+    super.init(window: window)
+    window.delegate = self
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func show(section: SettingsSection) {
+    store.settingsSection = section
+    store.refresh()
+    NSApp.activate(ignoringOtherApps: true)
+    showWindow(nil)
+    window?.makeKeyAndOrderFront(nil)
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    store.hoveredRowID = nil
+  }
+}

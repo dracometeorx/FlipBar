@@ -1,11 +1,6 @@
 import AppKit
 import SwiftUI
 
-enum ManagerTab: String, CaseIterable {
-  case apps
-  case appearance
-}
-
 @MainActor final class Store: ObservableObject {
   private let defaults = UserDefaults.standard
   private let lease = FBVisibility()
@@ -34,8 +29,8 @@ enum ManagerTab: String, CaseIterable {
   @Published var enabled = UserDefaults.standard.bool(forKey: "enabled")
   @Published var scroll = UserDefaults.standard.bool(forKey: "scroll")
   @Published var autoClose = UserDefaults.standard.object(forKey: "autoClose") as? Bool ?? true
-  @Published var editing = false
-  @Published var managerTab: ManagerTab = .apps
+  @Published var settingsSection: SettingsSection = .general
+  @Published var settingsSearchText: String = ""
   @Published var hoveredTileID: String?
   @Published var hoveredRowID: String?
   @Published var active = false
@@ -49,8 +44,19 @@ enum ManagerTab: String, CaseIterable {
   var appearanceChanged: () -> Void = {}
   var focusChanged: () -> Void = {}
   var swapStateChanged: () -> Void = {}
+  var openSettingsWindow: (SettingsSection) -> Void = { _ in }
 
   var isSwapMode: Bool { appearance.panelStyle == .swap }
+
+  func openSettings(_ section: SettingsSection = .general) {
+    settingsSection = section
+    close()
+    openSettingsWindow(section)
+  }
+
+  func itemCount(for bundle: String) -> Int {
+    entries.filter { $0.bundle == bundle }.count
+  }
 
   init() {
     let d = UserDefaults.standard

@@ -232,3 +232,39 @@ enum MenuBarCrop {
     return clamped
   }
 }
+
+enum SettingsSection: String, CaseIterable, Identifiable, Equatable {
+  case general
+  case icons
+  case appearance
+  case permissions
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .general: "通用与模式"
+    case .icons: "图标管理"
+    case .appearance: "外观与菜单栏"
+    case .permissions: "权限与诊断"
+    }
+  }
+
+  var symbolName: String {
+    switch self {
+    case .general: "gearshape.fill"
+    case .icons: "square.grid.2x2.fill"
+    case .appearance: "paintbrush.fill"
+    case .permissions: "checkmark.shield.fill"
+    }
+  }
+}
+
+enum IconFilter {
+  static func matches(name: String, bundle: String, query: String) -> Bool {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return true }
+    let needle = trimmed.lowercased()
+    return name.lowercased().contains(needle) || bundle.lowercased().contains(needle)
+  }
+}

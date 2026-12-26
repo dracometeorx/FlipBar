@@ -277,6 +277,17 @@ import Foundation
       cfg.statusItemTooltip(enabled: true, active: true, hiddenCount: 3, swapped: true)
         .contains("收纳页"))
 
+    // SettingsSection & IconFilter tests
+    check(SettingsSection.allCases.count == 4)
+    for sec in SettingsSection.allCases {
+      check(!sec.title.isEmpty && !sec.symbolName.isEmpty && !sec.id.isEmpty)
+    }
+    check(IconFilter.matches(name: "FlClash", bundle: "com.follow.clash", query: ""))
+    check(IconFilter.matches(name: "FlClash", bundle: "com.follow.clash", query: "   "))
+    check(IconFilter.matches(name: "FlClash", bundle: "com.follow.clash", query: "clash"))
+    check(IconFilter.matches(name: "滴答清单", bundle: "com.TickTick.task.mac", query: "ticktick"))
+    check(!IconFilter.matches(name: "WeChat", bundle: "com.tencent.xinWeChat", query: "stats"))
+
     print(
       "\(n) checks passed. MenuBarClientCore configuration only (no activation): \(FBVisibility.checkConfiguration())"
     )
