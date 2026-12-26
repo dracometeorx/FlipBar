@@ -264,6 +264,27 @@ struct SettingsView: View {
               isOn: Binding(
                 get: { store.appearance.animateTransitions }, set: store.setAnimateTransitions)
             )
+            if store.appearance.animateTransitions {
+              HStack(spacing: 7) {
+                Circle()
+                  .fill(store.screenCaptureGranted ? Color.green : Color.orange)
+                  .frame(width: 6, height: 6)
+                Text(
+                  store.screenCaptureGranted
+                    ? "已授权屏幕录制：翻页时平滑淡化过渡并遮蔽图标重排"
+                    : "开启屏幕录制权限后可启用顶部图标平滑淡化过渡"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Spacer()
+                if !store.screenCaptureGranted {
+                  Button("前往授权") {
+                    MenuBarSlideTransition.requestScreenCaptureAccess()
+                  }
+                  .controlSize(.mini)
+                }
+              }
+            }
           }
           .toggleStyle(.switch)
         }
@@ -388,6 +409,15 @@ struct SettingsView: View {
                   MenuAccess.request()
                 }
               }
+            )
+            Divider()
+            diagnosticRow(
+              title: "屏幕录制权限（可选）",
+              ok: store.screenCaptureGranted,
+              status: store.screenCaptureGranted ? "已授权（用于翻页平滑过渡）" : "未授权（仅影响翻页淡化动画）",
+              actionTitle: store.screenCaptureGranted ? nil : "打开设置",
+              action: store.screenCaptureGranted
+                ? nil : { MenuBarSlideTransition.requestScreenCaptureAccess() }
             )
             Divider()
             diagnosticRow(

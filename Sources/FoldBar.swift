@@ -5,6 +5,7 @@ import SwiftUI
   let store = Store()
   private lazy var settingsWindow = SettingsWindowController(store: store)
   private let pageHUD = PageFlipHUD()
+  private let barTransition = MenuBarSlideTransition()
   private var item: NSStatusItem!
   private var focusItem: NSStatusItem?
   private var wheel = WheelGate()
@@ -165,34 +166,53 @@ import SwiftUI
   }
 
   private func flipPage(on screen: NSScreen?) {
-    let prev = store.activePageIndex
-    store.toggleSwap()
-    if store.activePageIndex != prev {
-      let pos = store.navigablePagePosition()
-      pageHUD.show(
-        pageIndex: pos.index,
-        pageCount: pos.count,
-        pageName: store.activePageName,
-        animate: store.appearance.animateTransitions,
-        screen: screen
-      )
-    }
+    barTransition.run(
+      screen: screen,
+      animate: store.appearance.animateTransitions,
+      performSwap: { [weak self] onSettled in
+        guard let self else { onSettled(); return false }
+        let prev = self.store.activePageIndex
+        self.store.toggleSwap(onSettled: onSettled)
+        return self.store.activePageIndex != prev
+      },
+      onDissolveStart: { [weak self] in
+        guard let self else { return }
+        let pos = self.store.navigablePagePosition()
+        self.pageHUD.show(
+          pageIndex: pos.index,
+          pageCount: pos.count,
+          pageName: self.store.activePageName,
+          animate: self.store.appearance.animateTransitions,
+          screen: screen
+        )
+      }
+    )
   }
 
   @objc private func jumpToPage(_ sender: NSMenuItem) {
+    let targetIndex = sender.tag
     let screen = item.button?.window?.screen
-    let prev = store.activePageIndex
-    store.setActivePage(sender.tag)
-    if store.activePageIndex != prev {
-      let pos = store.navigablePagePosition()
-      pageHUD.show(
-        pageIndex: pos.index,
-        pageCount: pos.count,
-        pageName: store.activePageName,
-        animate: store.appearance.animateTransitions,
-        screen: screen
-      )
-    }
+    barTransition.run(
+      screen: screen,
+      animate: store.appearance.animateTransitions,
+      performSwap: { [weak self] onSettled in
+        guard let self else { onSettled(); return false }
+        let prev = self.store.activePageIndex
+        self.store.setActivePage(targetIndex, onSettled: onSettled)
+        return self.store.activePageIndex != prev
+      },
+      onDissolveStart: { [weak self] in
+        guard let self else { return }
+        let pos = self.store.navigablePagePosition()
+        self.pageHUD.show(
+          pageIndex: pos.index,
+          pageCount: pos.count,
+          pageName: self.store.activePageName,
+          animate: self.store.appearance.animateTransitions,
+          screen: screen
+        )
+      }
+    )
   }
   @objc private func openGeneralSettings() { showSettings(.general) }
   @objc private func manage() { showSettings(.icons) }
@@ -349,6 +369,7 @@ import SwiftUI
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    barTransition.hideImmediate()
     pageHUD.hideImmediate()
     swapIdle?.invalidate()
     swapIdle = nil

@@ -22,6 +22,7 @@ import SwiftUI
   @Published var systemEntries: [Extra] = []
   @Published var layout: Layout
   @Published var trusted = MenuAccess.trusted()
+  @Published var screenCaptureGranted = MenuBarSlideTransition.screenCaptureGranted()
   @Published var focusInfo: FocusInfo = .inactive
   @Published var scanning = false
   @Published var conflict: String?
@@ -189,6 +190,10 @@ import SwiftUI
     timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
       Task { @MainActor in
         guard let self else { return }
+        let scGranted = MenuBarSlideTransition.screenCaptureGranted()
+        if self.screenCaptureGranted != scGranted {
+          self.screenCaptureGranted = scGranted
+        }
         let nowIDs = self.runningIDs()
         let tracked = self.layout.allExplicitIDs()
         let trackedNow = nowIDs.intersection(tracked)
@@ -249,6 +254,7 @@ import SwiftUI
 
   func refresh() {
     trusted = MenuAccess.trusted()
+    screenCaptureGranted = MenuBarSlideTransition.screenCaptureGranted()
     conflict = manager()
     if !trusted || conflict != nil {
       if activePageIndex != 0 {
@@ -658,14 +664,23 @@ import SwiftUI
     appearanceChanged()
   }
 
-  func setActivePage(_ index: Int) {
-    guard layout.pages.indices.contains(index) else { return }
-    if index > 0 {
-      guard enabled && canEnable else { return }
+  func setActivePage(_ index: Int, onSettled: (() -> Void)? = nil) {
+    guard layout.pages.indices.contains(index) else {
+      onSettled?()
+      return
     }
-    guard activePageIndex != index else { return }
+    if index > 0 {
+      guard enabled && canEnable else {
+        onSettled?()
+        return
+      }
+    }
+    guard activePageIndex != index else {
+      onSettled?()
+      return
+    }
     activePageIndex = index
-    updateVisibility()
+    updateVisibility(onSettled: onSettled)
     appearanceChanged()
     focusChanged()
     swapStateChanged()
@@ -692,19 +707,22 @@ import SwiftUI
     return (pos, max(1, indices.count))
   }
 
-  func cycleNextPage() {
-    guard enabled && canEnable else { return }
+  func cycleNextPage(onSettled: (() -> Void)? = nil) {
+    guard enabled && canEnable else {
+      onSettled?()
+      return
+    }
     let next = layout.nextActivePageIndex(
       from: activePageIndex, running: runningIDs(), detected: Set(entries.map(\.bundle)))
-    setActivePage(next)
+    setActivePage(next, onSettled: onSettled)
   }
 
   func setSwapped(_ value: Bool) {
     setActivePage(value ? 1 : 0)
   }
 
-  func toggleSwap() {
-    cycleNextPage()
+  func toggleSwap(onSettled: (() -> Void)? = nil) {
+    cycleNextPage(onSettled: onSettled)
   }
 
   // MARK: - Appearance
@@ -798,7 +816,7 @@ import SwiftUI
     message = note
   }
 
-  private func updateVisibility() {
+  private func updateVisibility(onSettled: (() -> Void)? = nil) {
     usedIDs = runningIDs()
     conflict = manager()
     trusted = MenuAccess.trusted()
@@ -813,9 +831,13 @@ import SwiftUI
       } else {
         stop()
       }
+      onSettled?()
       return
     }
-    guard ids != current else { return }
+    guard ids != current else {
+      onSettled?()
+      return
+    }
     if activePageIndex == 0 {
       stickyAllowed.formUnion(ids)
       stickyAllowed.subtract(layout.pages.dropFirst().flatMap(\.apps))
@@ -826,7 +848,14 @@ import SwiftUI
     let ticket = revision
     pending = true
     let sent = lease.begin(ids) { [weak self] success in
-      guard let self, self.revision == ticket else { return }
+      guard let self else {
+        onSettled?()
+        return
+      }
+      if self.revision != ticket {
+        onSettled?()
+        return
+      }
       self.pending = false
       if success {
         self.active = true
@@ -835,9 +864,11 @@ import SwiftUI
       } else {
         self.failed("系统拒绝了收纳请求，已解除隐藏。")
       }
+      onSettled?()
     }
     if !sent {
       failed("收纳接口不可用，已恢复显示。")
+      onSettled?()
       return
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
