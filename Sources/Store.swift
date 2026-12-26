@@ -31,8 +31,7 @@ import SwiftUI
   @Published var conflict: String?
   @Published var message: String?
   @Published var enabled = UserDefaults.standard.bool(forKey: "enabled")
-  @Published var scroll = UserDefaults.standard.bool(forKey: "scroll")
-  @Published var autoClose = UserDefaults.standard.object(forKey: "autoClose") as? Bool ?? true
+  @Published var scroll = UserDefaults.standard.object(forKey: "scroll") as? Bool ?? true
   @Published var swapAutoReturnSeconds: Int
   @Published var settingsSection: SettingsSection = .general
   @Published var settingsSearchText: String = ""
@@ -41,7 +40,6 @@ import SwiftUI
   @Published var pageNameDraft: String = ""
   @Published var reordering = false
   @Published var reorderMessage: String?
-  @Published var hoveredTileID: String?
   @Published var hoveredRowID: String?
   @Published var draggingItemKey: String?
   @Published var draggingSourceBucket: IconBucket?
@@ -50,11 +48,7 @@ import SwiftUI
   @Published var active = false
   @Published var activePageIndex = 0
   @Published var appearance: AppearanceConfig
-  @Published var barMaxWidth: CGFloat = 540
 
-  var close: () -> Void = {}
-  var closeImmediate: () -> Void = {}
-  var show: () -> Void = {}
   var changeWheel: () -> Void = {}
   var appearanceChanged: () -> Void = {}
   var focusChanged: () -> Void = {}
@@ -62,10 +56,9 @@ import SwiftUI
   var openSettingsWindow: (SettingsSection) -> Void = { _ in }
   var ownStatusItemFrame: () -> CGRect? = { nil }
 
-  var isSwapMode: Bool { appearance.panelStyle == .swap }
   var swapped: Bool { activePageIndex > 0 }
   var shouldHideOwnStatusItem: Bool {
-    appearance.hideMenuBarIcon && isSwapMode && scroll && trusted
+    appearance.hideMenuBarIcon && scroll && trusted
   }
   var activePageName: String {
     guard layout.pages.indices.contains(activePageIndex) else { return "第 1 页" }
@@ -89,10 +82,6 @@ import SwiftUI
       swapAutoReturnSeconds = legacyAutoClose ? AutoReturnDelay.sec5.rawValue : AutoReturnDelay.off.rawValue
     }
 
-    let style = PanelStyle(rawValue: d.string(forKey: "panelStyle") ?? "") ?? .grid
-    let storedCols = d.object(forKey: "gridColumns") as? Int ?? 4
-    let iconSize = IconSize(rawValue: d.string(forKey: "iconSize") ?? "") ?? .regular
-    let barShowLabels = d.bool(forKey: "barShowLabels")
     let menuBarIcon = MenuBarIcon(rawValue: d.string(forKey: "menuBarIcon") ?? "") ?? .chevron
     let showCountBadge = d.bool(forKey: "showCountBadge")
     let animateTransitions = d.object(forKey: "animateTransitions") as? Bool ?? true
@@ -100,10 +89,6 @@ import SwiftUI
     let showFocusProxy = d.object(forKey: "showFocusProxy") as? Bool ?? true
     let hideMenuBarIcon = d.bool(forKey: "hideMenuBarIcon")
     appearance = AppearanceConfig(
-      panelStyle: style,
-      gridColumns: AppearanceConfig.clampColumns(storedCols),
-      iconSize: iconSize,
-      barShowLabels: barShowLabels,
       menuBarIcon: menuBarIcon,
       showCountBadge: showCountBadge,
       animateTransitions: animateTransitions,
@@ -115,7 +100,6 @@ import SwiftUI
 
   func openSettings(_ section: SettingsSection = .general) {
     settingsSection = section
-    close()
     openSettingsWindow(section)
   }
 
@@ -183,9 +167,6 @@ import SwiftUI
     ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27
     && FBVisibility.checkConfiguration()
   var apps: [NSRunningApplication] { NSWorkspace.shared.runningApplications }
-  var chosen: [Extra] {
-    layout.order.flatMap { id in entries.filter { $0.bundle == id } }
-  }
   var hiddenCount: Int {
     let tucked = Set(layout.pages.dropFirst().flatMap(\.apps)).union(layout.alwaysHidden)
     return entries.filter { tucked.contains($0.bundle) }.count
@@ -768,7 +749,7 @@ import SwiftUI
   func setActivePage(_ index: Int) {
     guard layout.pages.indices.contains(index) else { return }
     if index > 0 {
-      guard enabled && canEnable && isSwapMode else { return }
+      guard enabled && canEnable else { return }
     }
     guard activePageIndex != index else { return }
     activePageIndex = index
@@ -780,7 +761,7 @@ import SwiftUI
 
   @discardableResult
   func stepPage(by delta: Int) -> Bool {
-    guard enabled && canEnable && isSwapMode else { return false }
+    guard enabled && canEnable else { return false }
     let next = layout.stepActivePageIndex(
       from: activePageIndex, by: delta, running: runningIDs(), detected: Set(entries.map(\.bundle)))
     guard next != activePageIndex else { return false }
@@ -800,7 +781,7 @@ import SwiftUI
   }
 
   func cycleNextPage() {
-    guard enabled && canEnable && isSwapMode else { return }
+    guard enabled && canEnable else { return }
     let next = layout.nextActivePageIndex(
       from: activePageIndex, running: runningIDs(), detected: Set(entries.map(\.bundle)))
     setActivePage(next)
@@ -814,37 +795,7 @@ import SwiftUI
     cycleNextPage()
   }
 
-  // MARK: - Appearance & Mode
-
-  func setPanelStyle(_ style: PanelStyle) {
-    appearance.panelStyle = style
-    defaults.set(style.rawValue, forKey: "panelStyle")
-    if style != .swap && activePageIndex != 0 {
-      activePageIndex = 0
-      updateVisibility()
-      swapStateChanged()
-    }
-    appearanceChanged()
-  }
-
-  func setGridColumns(_ columns: Int) {
-    let clamped = AppearanceConfig.clampColumns(columns)
-    appearance.gridColumns = clamped
-    defaults.set(clamped, forKey: "gridColumns")
-    appearanceChanged()
-  }
-
-  func setIconSize(_ size: IconSize) {
-    appearance.iconSize = size
-    defaults.set(size.rawValue, forKey: "iconSize")
-    appearanceChanged()
-  }
-
-  func setBarShowLabels(_ value: Bool) {
-    appearance.barShowLabels = value
-    defaults.set(value, forKey: "barShowLabels")
-    appearanceChanged()
-  }
+  // MARK: - Appearance
 
   func setMenuBarIcon(_ icon: MenuBarIcon) {
     appearance.menuBarIcon = icon
@@ -890,11 +841,6 @@ import SwiftUI
     appearanceChanged()
   }
 
-  func setClose(_ value: Bool) {
-    autoClose = value
-    defaults.set(value, forKey: "autoClose")
-  }
-
   func setSwapAutoReturnSeconds(_ seconds: Int) {
     let clamped = AutoReturnDelay.clamp(seconds).rawValue
     swapAutoReturnSeconds = clamped
@@ -916,27 +862,6 @@ import SwiftUI
   func setEnabled(_ value: Bool) {
     if value { conflict = manager() }
     let shouldEnable = value && canEnable
-    if shouldEnable && !active && appearance.captureLiveIcons && screenCaptureGranted
-      && !isSwapMode && !recaptureInProgress && !capturingIcons
-    {
-      capturingIcons = true
-      let snapshot = entries
-      Task { @MainActor [weak self] in
-        let captured = await LiveIconCapture.capture(items: snapshot)
-        guard let self else { return }
-        for (key, img) in captured {
-          self.liveIcons[key] = img
-        }
-        self.capturingIcons = false
-        self.enabled = self.canEnable
-        self.defaults.set(self.enabled, forKey: "enabled")
-        self.message = nil
-        self.updateVisibility()
-        self.appearanceChanged()
-        self.focusChanged()
-      }
-      return
-    }
     enabled = shouldEnable
     defaults.set(enabled, forKey: "enabled")
     if !enabled && activePageIndex != 0 {
@@ -1100,20 +1025,6 @@ import SwiftUI
   }
 
   // MARK: - Actions
-
-  func press(_ entry: Extra) {
-    closeImmediate()
-    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.12) { [weak self] in
-      let success = MenuAccess.open(entry)
-      if !success {
-        DispatchQueue.main.async { [weak self] in
-          guard let self else { return }
-          self.failed("无法打开 \(entry.name) 的菜单，已暂停收纳。可直接点击顶部原图标。")
-          self.show()
-        }
-      }
-    }
-  }
 
   func openFocus() {
     DispatchQueue.global(qos: .userInitiated).async {

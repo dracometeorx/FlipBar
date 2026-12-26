@@ -1,9 +1,8 @@
 import AppKit
 import SwiftUI
 
-@main @MainActor final class FoldBar: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+@main @MainActor final class FoldBar: NSObject, NSApplicationDelegate {
   let store = Store()
-  let panel = NSPopover()
   private lazy var settingsWindow = SettingsWindowController(store: store)
   private let pageHUD = PageFlipHUD()
   private var item: NSStatusItem!
@@ -11,14 +10,9 @@ import SwiftUI
   private var wheel = WheelGate()
   private var globalScroll: Any?
   private var localScroll: Any?
-  private var idle: Timer?
-  private var liveTimer: Timer?
   private var swapIdle: Timer?
   private var swapLastTouch = Date()
   private var swapMonitor: Any?
-  private var lastTouch = Date()
-  private var events: Any?
-  private var lastDismiss = Date.distantPast
 
   static func main() {
     let app = NSApplication.shared
@@ -34,21 +28,12 @@ import SwiftUI
     item.autosaveName = "FoldBar"
     if let button = item.button {
       button.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "FoldBar")
-      button.toolTip = "FoldBar · 点击展开，右键管理"
+      button.toolTip = "FoldBar · 滚动或点击翻页，右键管理"
       button.target = self
       button.action = #selector(clicked)
       button.sendAction(on: [.leftMouseUp, .rightMouseUp])
     }
-    panel.behavior = .transient
-    panel.animates = false
-    panel.delegate = self
-    let host = NSHostingController(rootView: Panel(store: store))
-    host.sizingOptions = [.preferredContentSize]
-    panel.contentViewController = host
     store.changeWheel = { [weak self] in self?.installScroll() }
-    store.close = { [weak self] in self?.panel.performClose(nil) }
-    store.closeImmediate = { [weak self] in self?.closeWithoutAnimation() }
-    store.show = { [weak self] in self?.open() }
     store.appearanceChanged = { [weak self] in self?.updateStatusButton() }
     store.focusChanged = { [weak self] in self?.updateFocusStatusItem() }
     store.swapStateChanged = { [weak self] in self?.syncSwapMonitor() }
@@ -115,7 +100,6 @@ import SwiftUI
   }
 
   private func showSettings(_ section: SettingsSection) {
-    panel.performClose(nil)
     if store.swapped && !store.reordering { store.setActivePage(0) }
     settingsWindow.show(section: section)
   }
@@ -136,43 +120,25 @@ import SwiftUI
     if NSApp.currentEvent?.type == .rightMouseUp
       || NSApp.currentEvent?.modifierFlags.contains(.control) == true
     {
-      panel.performClose(nil)
       let menu = NSMenu()
-      let modes: [(String, PanelStyle, Selector)] = [
-        ("网格模式", .grid, #selector(useGridMode)),
-        ("横条模式", .bar, #selector(useBarMode)),
-        ("菜单栏翻页模式", .swap, #selector(useSwapMode)),
-      ]
-      for (title, style, action) in modes {
-        let modeItem = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-        modeItem.target = self
-        modeItem.state = store.appearance.panelStyle == style ? .on : .off
-      }
-      if store.isSwapMode {
-        if store.enabled {
-          menu.addItem(.separator())
-          for (index, page) in store.layout.pages.enumerated() {
-            let pageItem = menu.addItem(
-              withTitle: page.name, action: #selector(jumpToPage(_:)), keyEquivalent: "")
-            pageItem.target = self
-            pageItem.tag = index
-            pageItem.state = store.activePageIndex == index ? .on : .off
-          }
-          menu.addItem(.separator())
+      if store.enabled {
+        for (index, page) in store.layout.pages.enumerated() {
+          let pageItem = menu.addItem(
+            withTitle: page.name, action: #selector(jumpToPage(_:)), keyEquivalent: "")
+          pageItem.target = self
+          pageItem.tag = index
+          pageItem.state = store.activePageIndex == index ? .on : .off
         }
-        let panelItem = menu.addItem(
-          withTitle: "打开图标面板", action: #selector(openPanelView), keyEquivalent: "")
-        panelItem.target = self
+        menu.addItem(.separator())
       }
-      menu.addItem(.separator())
       let settingsItem = menu.addItem(
         withTitle: "打开设置…", action: #selector(openGeneralSettings), keyEquivalent: ",")
       settingsItem.target = self
       let manageItem = menu.addItem(
-        withTitle: "管理图标…", action: #selector(manage), keyEquivalent: "")
+        withTitle: "菜单栏布局…", action: #selector(manage), keyEquivalent: "")
       manageItem.target = self
       let appearanceItem = menu.addItem(
-        withTitle: "外观设置…", action: #selector(openAppearance), keyEquivalent: "")
+        withTitle: "外观与菜单栏…", action: #selector(openAppearance), keyEquivalent: "")
       appearanceItem.target = self
       if store.appearance.captureLiveIcons && store.screenCaptureGranted {
         let captureItem = menu.addItem(
@@ -197,9 +163,7 @@ import SwiftUI
       if let button = item.button {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
       }
-    } else if panel.isShown {
-      panel.performClose(nil)
-    } else if store.isSwapMode && store.enabled && store.canEnable {
+    } else if store.enabled && store.canEnable {
       let prev = store.activePageIndex
       store.toggleSwap()
       if store.activePageIndex != prev {
@@ -215,20 +179,13 @@ import SwiftUI
           screen: item.button?.window?.screen
         )
       }
-    } else if Date().timeIntervalSince(lastDismiss) > 0.18 {
-      open()
+    } else {
+      showSettings(store.trusted ? .icons : .permissions)
     }
   }
 
   @objc private func jumpToPage(_ sender: NSMenuItem) {
     store.setActivePage(sender.tag)
-  }
-  @objc private func useGridMode() { store.setPanelStyle(.grid) }
-  @objc private func useBarMode() { store.setPanelStyle(.bar) }
-  @objc private func useSwapMode() { store.setPanelStyle(.swap) }
-  @objc private func openPanelView() {
-    if store.swapped { store.setSwapped(false) }
-    open()
   }
   @objc private func openGeneralSettings() { showSettings(.general) }
   @objc private func manage() { showSettings(.icons) }
@@ -274,15 +231,13 @@ import SwiftUI
 
   private func updateStatusButton() {
     guard let item, let button = item.button else { return }
-    panel.animates = store.appearance.animateTransitions
     let hideIcon = store.shouldHideOwnStatusItem
     item.isVisible = !hideIcon
     if hideIcon {
-      if panel.isShown { panel.performClose(nil) }
       updateFocusStatusItem()
       return
     }
-    let isOpen = panel.isShown || store.swapped
+    let isOpen = store.swapped
     let isActive = store.active || store.swapped
     let count = store.hiddenCount
     let symbolName = store.appearance.menuBarIcon.symbolName(isOpen: isOpen, isActive: isActive)
@@ -350,79 +305,6 @@ import SwiftUI
     updateStatusButton()
   }
 
-  private func closeWithoutAnimation() {
-    guard panel.isShown else { return }
-    let previous = panel.animates
-    panel.animates = false
-    panel.performClose(nil)
-    panel.animates = previous
-  }
-
-  func open() {
-    guard let b = item.button else { return }
-    let visibleWidth = b.window?.screen?.visibleFrame.width ?? 600
-    store.barMaxWidth = min(560, max(280, visibleWidth - 48))
-    panel.animates = store.appearance.animateTransitions
-    store.refresh()
-    if panel.isShown { return }
-    panel.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
-    updateStatusButton()
-    panel.contentViewController?.view.window?.makeKey()
-    lastTouch = Date()
-    idle?.invalidate()
-    idle = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-      Task { @MainActor in self?.checkIdle() }
-    }
-    liveTimer?.invalidate()
-    if !store.active && store.appearance.captureLiveIcons && store.screenCaptureGranted {
-      liveTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-        Task { @MainActor in
-          guard let self, !self.store.active, self.store.appearance.captureLiveIcons,
-            self.store.screenCaptureGranted
-          else { return }
-          self.store.captureVisibleIconsIfNeeded(from: self.store.entries)
-        }
-      }
-    }
-    if let events { NSEvent.removeMonitor(events) }
-    events = NSEvent.addLocalMonitorForEvents(matching: [
-      .keyDown, .leftMouseDown, .scrollWheel, .mouseMoved,
-    ]) { [weak self] event in
-      self?.lastTouch = Date()
-      if event.type == .keyDown && event.keyCode == 53 {
-        self?.panel.performClose(nil)
-        return nil
-      }
-      return event
-    }
-  }
-
-  private func checkIdle() {
-    guard store.autoClose && Date().timeIntervalSince(lastTouch) >= 15 else {
-      return
-    }
-    if let frame = panel.contentViewController?.view.window?.frame,
-      frame.contains(NSEvent.mouseLocation)
-    {
-      return
-    }
-    panel.performClose(nil)
-  }
-
-  func popoverDidClose(_ notification: Notification) {
-    lastDismiss = Date()
-    store.hoveredTileID = nil
-    idle?.invalidate()
-    idle = nil
-    liveTimer?.invalidate()
-    liveTimer = nil
-    if let events {
-      NSEvent.removeMonitor(events)
-      self.events = nil
-    }
-    updateStatusButton()
-  }
-
   private func installScroll() {
     if let globalScroll {
       NSEvent.removeMonitor(globalScroll)
@@ -443,8 +325,9 @@ import SwiftUI
   }
 
   private func onWheel(_ event: NSEvent) {
+    guard store.enabled && store.canEnable else { return }
     let loc = NSEvent.mouseLocation
-    guard !panel.isShown, let screen = NSScreen.screens.first(where: { $0.frame.contains(loc) })
+    guard let screen = NSScreen.screens.first(where: { $0.frame.contains(loc) })
     else { return }
     let f = screen.frame
     let hit =
@@ -455,32 +338,26 @@ import SwiftUI
       time: event.timestamp, delta: dy, onBar: hit,
       momentum: !event.momentumPhase.isEmpty)
     {
-      if store.isSwapMode && store.enabled && store.canEnable {
-        let prev = store.activePageIndex
-        store.toggleSwap()
-        if store.activePageIndex != prev {
-          let pos = store.navigablePagePosition()
-          pageHUD.show(
-            pageIndex: pos.index,
-            pageCount: pos.count,
-            pageName: store.activePageName,
-            direction: dy < 0 ? 1 : -1,
-            boundaryHit: false,
-            animate: store.appearance.animateTransitions,
-            anchorFrame: item.isVisible ? item.button?.window?.frame : nil,
-            screen: screen
-          )
-        }
-      } else {
-        open()
+      let prev = store.activePageIndex
+      store.toggleSwap()
+      if store.activePageIndex != prev {
+        let pos = store.navigablePagePosition()
+        pageHUD.show(
+          pageIndex: pos.index,
+          pageCount: pos.count,
+          pageName: store.activePageName,
+          direction: dy < 0 ? 1 : -1,
+          boundaryHit: false,
+          animate: store.appearance.animateTransitions,
+          anchorFrame: item.isVisible ? item.button?.window?.frame : nil,
+          screen: screen
+        )
       }
     }
   }
 
   func applicationWillTerminate(_ notification: Notification) {
     pageHUD.hideImmediate()
-    idle?.invalidate()
-    liveTimer?.invalidate()
     swapIdle?.invalidate()
     swapIdle = nil
     if let swapMonitor {

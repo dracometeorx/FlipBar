@@ -126,7 +126,7 @@ struct SettingsView: View {
     if store.swapped { return store.activePageName }
     if store.active { return "已收纳 · \(store.hiddenCount)" }
     if store.enabled { return "等待就绪" }
-    return "仅面板"
+    return "已暂停"
   }
 
   // MARK: - Detail Pane
@@ -232,33 +232,6 @@ struct SettingsView: View {
       }
 
       VStack(alignment: .leading, spacing: 10) {
-        sectionTitle("工作模式")
-        HStack(alignment: .top, spacing: 12) {
-          modeCard(
-            style: .swap,
-            title: "菜单栏翻页",
-            badge: "推荐",
-            symbol: "rectangle.on.rectangle",
-            description: "点击或滚轮在「常驻页」与「收纳页」间原地切换，无需录屏，100% 实时原生图标。"
-          )
-          modeCard(
-            style: .bar,
-            title: "横向悬浮条",
-            badge: nil,
-            symbol: "rectangle.split.3x1",
-            description: "点击在菜单栏下方展开紧凑横条（Ice Bar 风格），适合图标数量适中时快速访问。"
-          )
-          modeCard(
-            style: .grid,
-            title: "网格面板",
-            badge: nil,
-            symbol: "square.grid.2x2",
-            description: "点击展开多列网格弹窗（Drop Down 风格），支持自定义列数与图标尺寸。"
-          )
-        }
-      }
-
-      VStack(alignment: .leading, spacing: 10) {
         sectionTitle("交互与行为")
         settingsCard {
           VStack(alignment: .leading, spacing: 12) {
@@ -267,30 +240,23 @@ struct SettingsView: View {
               isOn: Binding(get: { store.scroll }, set: store.setScroll)
             )
             Divider()
-            if store.isSwapMode {
-              HStack {
-                Text("离开菜单栏后自动回到第 1 页")
-                Spacer()
-                Picker(
-                  "",
-                  selection: Binding(
-                    get: { store.swapAutoReturnSeconds },
-                    set: store.setSwapAutoReturnSeconds
-                  )
-                ) {
-                  ForEach(AutoReturnDelay.allCases, id: \.rawValue) { delay in
-                    Text(delay.title).tag(delay.rawValue)
-                  }
+            HStack {
+              Text("离开菜单栏后自动回到第 1 页")
+              Spacer()
+              Picker(
+                "",
+                selection: Binding(
+                  get: { store.swapAutoReturnSeconds },
+                  set: store.setSwapAutoReturnSeconds
+                )
+              ) {
+                ForEach(AutoReturnDelay.allCases, id: \.rawValue) { delay in
+                  Text(delay.title).tag(delay.rawValue)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 260)
               }
-            } else {
-              Toggle(
-                "闲置 15 秒后收起",
-                isOn: Binding(get: { store.autoClose }, set: store.setClose)
-              )
+              .pickerStyle(.segmented)
+              .labelsHidden()
+              .frame(width: 260)
             }
             Divider()
             Toggle(
@@ -307,72 +273,17 @@ struct SettingsView: View {
 
   private var statusSummaryTitle: String {
     if !store.trusted { return "尚未获得辅助功能权限" }
-    if store.swapped { return "正在显示收纳页" }
+    if store.swapped { return "正在显示 \(store.activePageName)" }
     if store.active { return "收纳运行中（\(store.hiddenCount) 个图标）" }
     if store.enabled { return "等待收纳应用就绪" }
-    return "仅面板模式（未隐藏系统图标）"
+    return "已暂停收纳（全部显示中）"
   }
 
   private var statusSummarySubtitle: String {
     if !store.trusted { return "授权后即可扫描和收纳第三方菜单栏应用。" }
-    if store.layout.order.isEmpty { return "前往「图标管理」添加想要收纳的应用。" }
-    if store.active { return "当前为「\(store.appearance.panelStyle.title)」模式，可随时点击「全部显示」恢复。" }
-    return "已选择 \(store.layout.order.count) 个应用，开启收纳后将按当前模式隐藏它们。"
-  }
-
-  private func modeCard(
-    style: PanelStyle,
-    title: String,
-    badge: String?,
-    symbol: String,
-    description: String
-  ) -> some View {
-    let selected = store.appearance.panelStyle == style
-    return Button {
-      store.setPanelStyle(style)
-    } label: {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack(spacing: 6) {
-          Image(systemName: symbol)
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-          Spacer()
-          if let badge {
-            Text(badge)
-              .font(.system(size: 10, weight: .semibold))
-              .foregroundStyle(Color.accentColor)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2)
-              .background(Color.accentColor.opacity(0.14), in: Capsule())
-          }
-          Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-            .foregroundStyle(selected ? Color.accentColor : Color.secondary.opacity(0.45))
-        }
-        Text(title)
-          .font(.system(size: 13.5, weight: .semibold))
-          .foregroundStyle(.primary)
-        Text(description)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-          .multilineTextAlignment(.leading)
-        Spacer(minLength: 0)
-      }
-      .padding(14)
-      .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
-      .background(
-        selected ? Color.accentColor.opacity(0.1) : Color.primary.opacity(0.035),
-        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .strokeBorder(
-            selected ? Color.accentColor : Color.primary.opacity(0.09),
-            lineWidth: selected ? 1.5 : 0.75
-          )
-      )
-    }
-    .buttonStyle(.plain)
+    if store.layout.order.isEmpty { return "前往「菜单栏布局」把不常用应用拖入第 2 页即可开始收纳。" }
+    if store.active { return "在菜单栏右侧滚动或点击图标即可翻页切换，可随时点击「全部显示」恢复。" }
+    return "已配置 \(store.layout.order.count) 个收纳应用，开启收纳后将在顶部菜单栏按页切换显示。"
   }
 
   // MARK: - Appearance
@@ -438,7 +349,7 @@ struct SettingsView: View {
                   get: { store.appearance.hideMenuBarIcon }, set: store.setHideMenuBarIcon)
               )
               .toggleStyle(.switch)
-              Text("仅在「菜单栏翻页」模式且开启滚轮翻页时生效；随时可从聚焦搜索（Spotlight）或「应用程序」打开 FoldBar 进入设置。")
+              Text("开启后顶部不占栏位，仅通过滚轮翻页；随时可从聚焦搜索（Spotlight）或「应用程序」打开 FoldBar 进入设置。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -448,57 +359,11 @@ struct SettingsView: View {
       }
 
       VStack(alignment: .leading, spacing: 10) {
-        sectionTitle("面板样式（网格 / 横条模式）")
-        settingsCard {
-          VStack(alignment: .leading, spacing: 12) {
-            HStack {
-              Text("图标大小")
-              Spacer()
-              Picker(
-                "",
-                selection: Binding(get: { store.appearance.iconSize }, set: store.setIconSize)
-              ) {
-                ForEach(IconSize.allCases, id: \.self) { size in
-                  Text(size.title).tag(size)
-                }
-              }
-              .pickerStyle(.segmented)
-              .labelsHidden()
-              .frame(width: 180)
-            }
-            Divider()
-            HStack {
-              Text("网格列数")
-              Spacer()
-              Picker(
-                "",
-                selection: Binding(
-                  get: { store.appearance.gridColumns }, set: store.setGridColumns)
-              ) {
-                Text("3 列").tag(3)
-                Text("4 列").tag(4)
-                Text("5 列").tag(5)
-              }
-              .pickerStyle(.segmented)
-              .labelsHidden()
-              .frame(width: 180)
-            }
-            Divider()
-            Toggle(
-              "横条模式显示应用名称",
-              isOn: Binding(get: { store.appearance.barShowLabels }, set: store.setBarShowLabels)
-            )
-            .toggleStyle(.switch)
-          }
-        }
-      }
-
-      VStack(alignment: .leading, spacing: 10) {
         sectionTitle("真实菜单栏图标（屏幕录制）")
         settingsCard {
           VStack(alignment: .leading, spacing: 10) {
             Toggle(
-              "显示真实菜单栏图标（仅网格/横条模式）",
+              "显示真实菜单栏图标（用于布局设置预览）",
               isOn: Binding(
                 get: { store.appearance.captureLiveIcons }, set: store.setCaptureLiveIcons)
             )
@@ -667,14 +532,5 @@ struct SettingsView: View {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
           .strokeBorder(Color.primary.opacity(0.075), lineWidth: 0.75)
       )
-  }
-
-  private func badgePill(_ text: String, color: Color) -> some View {
-    Text(text)
-      .font(.system(size: 10, weight: .medium))
-      .foregroundStyle(color)
-      .padding(.horizontal, 6)
-      .padding(.vertical, 1.5)
-      .background(color.opacity(0.14), in: Capsule())
   }
 }

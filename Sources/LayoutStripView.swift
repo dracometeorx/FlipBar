@@ -223,7 +223,7 @@ struct MenuBarLayoutView: View {
         Spacer()
 
         if case .page(let idx) = bucket {
-          if store.isSwapMode && store.enabled && store.canEnable {
+          if store.enabled && store.canEnable {
             if isLivePage {
               Text("当前页")
                 .font(.system(size: 10.5, weight: .medium))

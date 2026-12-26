@@ -297,41 +297,6 @@ enum MenuAccess {
     return results.sorted { ($0.frame?.midX ?? 0) < ($1.frame?.midX ?? 0) }
   }
 
-  // Reacquire the actual status item after any relaunch or layout change.
-  static func open(_ entry: Extra) -> Bool {
-    guard trusted(),
-      NSRunningApplication(processIdentifier: entry.pid)?.bundleIdentifier == entry.bundle
-    else { return false }
-    let choices = children(entry.pid)
-    guard choices.indices.contains(entry.index) else { return false }
-    var item = choices[entry.index]
-    if choices.count > 1 {
-      if !entry.identifier.isEmpty && stringValue(item, kAXIdentifierAttribute) != entry.identifier
-      {
-        if let match = choices.first(where: {
-          stringValue($0, kAXIdentifierAttribute) == entry.identifier
-        }) {
-          item = match
-        } else if !entry.title.isEmpty,
-          let match = choices.first(where: { label($0) == entry.title })
-        {
-          item = match
-        } else {
-          return false
-        }
-      } else if !entry.title.isEmpty && label(item) != entry.title {
-        guard let match = choices.first(where: { label($0) == entry.title }) else { return false }
-        item = match
-      }
-    }
-    AXUIElementSetMessagingTimeout(item, 1.5)
-    let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
-    if result == .actionUnsupported || result == .notImplemented {
-      return AXUIElementPerformAction(item, kAXShowMenuAction as CFString) == .success
-    }
-    return result == .success
-  }
-
   static func scanFocus() -> FocusInfo {
     guard trusted() else { return .inactive }
     let alwaysShown =

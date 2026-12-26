@@ -701,12 +701,6 @@ import Foundation
       ).isActive)
 
     // Appearance tests
-    check(AppearanceConfig.clampColumns(1) == 3)
-    check(AppearanceConfig.clampColumns(3) == 3)
-    check(AppearanceConfig.clampColumns(4) == 4)
-    check(AppearanceConfig.clampColumns(5) == 5)
-    check(AppearanceConfig.clampColumns(9) == 5)
-
     for icon in MenuBarIcon.allCases {
       let s00 = icon.symbolName(isOpen: false, isActive: false)
       let s01 = icon.symbolName(isOpen: false, isActive: true)
@@ -726,66 +720,8 @@ import Foundation
     check(MenuBarIcon.arrowLeft.symbolName(isOpen: true, isActive: false) == "chevron.right")
 
     var cfg = AppearanceConfig()
-    let w3 = {
-      var c = cfg
-      c.gridColumns = 3
-      return c.gridPanelWidth()
-    }()
-    let w4 = {
-      var c = cfg
-      c.gridColumns = 4
-      return c.gridPanelWidth()
-    }()
-    let w5 = {
-      var c = cfg
-      c.gridColumns = 5
-      return c.gridPanelWidth()
-    }()
-    check(w3 >= 308)
-    check(w4 >= w3 && w5 > w4)
-    cfg.iconSize = .compact
-    let wCompact = cfg.gridPanelWidth()
-    cfg.iconSize = .regular
-    let wRegular = cfg.gridPanelWidth()
-    cfg.iconSize = .large
-    let wLarge = cfg.gridPanelWidth()
-    check(wCompact < wRegular && wRegular < wLarge)
 
-    cfg = AppearanceConfig()
-    cfg.gridColumns = 4
-    check(cfg.gridScrollHeight(itemCount: 0) == 0)
-    let h1 = cfg.gridScrollHeight(itemCount: 1)
-    let h3 = cfg.gridScrollHeight(itemCount: 3)
-    let h4 = cfg.gridScrollHeight(itemCount: 4)
-    let h5 = cfg.gridScrollHeight(itemCount: 5)
-    let h16 = cfg.gridScrollHeight(itemCount: 16)
-    let h30 = cfg.gridScrollHeight(itemCount: 30)
-    check(h1 > 0 && h1 == h3 && h3 == h4)
-    check(h5 > h4)
-    check(h16 > h5 && h30 == h16)
-
-    // Wide bar tile sizing & dynamic barPanelWidth
-    let squareW = IconSize.regular.barTileWidth(showLabel: false, imageAspectRatio: 1.0)
-    let wideW = IconSize.regular.barTileWidth(showLabel: false, imageAspectRatio: 3.0)
-    let ultraWideW = IconSize.regular.barTileWidth(showLabel: false, imageAspectRatio: 10.0)
-    check(squareW == IconSize.regular.barTileWidth(showLabel: false))
-    check(wideW > squareW)
-    check(ultraWideW == 128)
-
-    cfg = AppearanceConfig()
-    cfg.panelStyle = .bar
-    let bw1 = cfg.barPanelWidth(itemCount: 1, maxWidth: 500)
-    let bw4 = cfg.barPanelWidth(itemCount: 4, maxWidth: 500)
-    let bw30 = cfg.barPanelWidth(itemCount: 30, maxWidth: 500)
-    check(bw1 >= 196)
-    check(bw4 > bw1)
-    check(bw30 == 500)
-    let bwMinCap = cfg.barPanelWidth(itemCount: 30, maxWidth: 100)
-    check(bwMinCap == 220)
-    let bwTiles = cfg.barPanelWidth(tileWidths: [40, 92, 40], maxWidth: 500)
-    check(bwTiles == 40 + 92 + 40 + 8 + 104 + 20)
-
-    // MenuBarCrop tests (Issue 2)
+    // MenuBarCrop tests (kept intact for Screen Recording evaluation)
     let display = CGRect(x: 0, y: 0, width: 1470, height: 956)
     let validItem = CGRect(x: 1100, y: 4, width: 32, height: 24)
     check(MenuBarCrop.isValidMenuBarFrame(validItem, displayFrame: display))
@@ -803,12 +739,6 @@ import Foundation
     check(!MenuBarCrop.isValidMenuBarFrame(CGRect(x: 100, y: 4, width: 400, height: 24), displayFrame: display))
     check(!MenuBarCrop.isValidMenuBarFrame(CGRect(x: 2000, y: 4, width: 30, height: 24), displayFrame: display))
 
-    cfg.barShowLabels = false
-    let bhNoLabel = cfg.barPanelHeight()
-    cfg.barShowLabels = true
-    let bhLabel = cfg.barPanelHeight()
-    check(bhLabel > bhNoLabel)
-
     cfg.showCountBadge = false
     check(cfg.statusItemTitle(active: true, hiddenCount: 3).isEmpty)
     cfg.showCountBadge = true
@@ -818,8 +748,7 @@ import Foundation
 
     check(cfg.statusItemTooltip(enabled: true, active: true, hiddenCount: 3).contains("已收纳 3"))
     check(cfg.statusItemTooltip(enabled: true, active: false, hiddenCount: 3).contains("等待收纳就绪"))
-    check(cfg.statusItemTooltip(enabled: false, active: false, hiddenCount: 0).contains("仅面板模式"))
-    check(PanelStyle.swap.title == "翻页")
+    check(cfg.statusItemTooltip(enabled: false, active: false, hiddenCount: 0).contains("未开启收纳"))
     cfg.showCountBadge = false
     check(cfg.statusItemTitle(active: true, hiddenCount: 3, activePageIndex: 1, pageCount: 3).isEmpty)
     check(AutoReturnDelay.clamp(0) == .off)
