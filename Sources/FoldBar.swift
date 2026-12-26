@@ -11,6 +11,9 @@ import SwiftUI
   private var localScroll: Any?
   private var idle: Timer?
   private var liveTimer: Timer?
+  private var swapIdle: Timer?
+  private var swapLastTouch = Date()
+  private var swapMonitor: Any?
   private var lastTouch = Date()
   private var events: Any?
   private var lastDismiss = Date.distantPast
@@ -44,6 +47,7 @@ import SwiftUI
     store.show = { [weak self] in self?.open() }
     store.appearanceChanged = { [weak self] in self?.updateStatusButton() }
     store.focusChanged = { [weak self] in self?.updateFocusStatusItem() }
+    store.swapStateChanged = { [weak self] in self?.syncSwapMonitor() }
     store.start()
     updateStatusButton()
     updateFocusStatusItem()
@@ -54,6 +58,7 @@ import SwiftUI
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
+    if store.swapped { store.setSwapped(false) }
     store.setEnabled(false)
     store.managerTab = .apps
     store.editing = true
@@ -66,10 +71,21 @@ import SwiftUI
     {
       panel.performClose(nil)
       let menu = NSMenu()
-      let styleTitle = store.appearance.panelStyle == .grid ? "切换为横条模式" : "切换为网格模式"
-      let styleItem = menu.addItem(
-        withTitle: styleTitle, action: #selector(toggleStyle), keyEquivalent: "")
-      styleItem.target = self
+      let modes: [(String, PanelStyle, Selector)] = [
+        ("网格模式", .grid, #selector(useGridMode)),
+        ("横条模式", .bar, #selector(useBarMode)),
+        ("菜单栏翻页模式", .swap, #selector(useSwapMode)),
+      ]
+      for (title, style, action) in modes {
+        let modeItem = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+        modeItem.target = self
+        modeItem.state = store.appearance.panelStyle == style ? .on : .off
+      }
+      if store.isSwapMode {
+        let panelItem = menu.addItem(
+          withTitle: "打开图标面板", action: #selector(openPanelView), keyEquivalent: "")
+        panelItem.target = self
+      }
       menu.addItem(.separator())
       let manageItem = menu.addItem(
         withTitle: "管理图标…", action: #selector(manage), keyEquivalent: "")
@@ -102,20 +118,29 @@ import SwiftUI
       }
     } else if panel.isShown {
       panel.performClose(nil)
+    } else if store.isSwapMode && store.enabled && store.canEnable {
+      store.toggleSwap()
     } else if Date().timeIntervalSince(lastDismiss) > 0.18 {
       store.editing = false
       open()
     }
   }
-  @objc private func toggleStyle() {
-    store.setPanelStyle(store.appearance.panelStyle == .grid ? .bar : .grid)
+  @objc private func useGridMode() { store.setPanelStyle(.grid) }
+  @objc private func useBarMode() { store.setPanelStyle(.bar) }
+  @objc private func useSwapMode() { store.setPanelStyle(.swap) }
+  @objc private func openPanelView() {
+    if store.swapped { store.setSwapped(false) }
+    store.editing = false
+    open()
   }
   @objc private func manage() {
+    if store.swapped { store.setSwapped(false) }
     store.managerTab = .apps
     store.editing = true
     open()
   }
   @objc private func openAppearance() {
+    if store.swapped { store.setSwapped(false) }
     store.managerTab = .appearance
     store.editing = true
     open()
@@ -160,8 +185,8 @@ import SwiftUI
   private func updateStatusButton() {
     guard let button = item?.button else { return }
     panel.animates = store.appearance.animateTransitions
-    let isOpen = panel.isShown
-    let isActive = store.active
+    let isOpen = panel.isShown || store.swapped
+    let isActive = store.active || store.swapped
     let count = store.hiddenCount
     let symbolName = store.appearance.menuBarIcon.symbolName(isOpen: isOpen, isActive: isActive)
     let config = NSImage.SymbolConfiguration(
@@ -171,15 +196,52 @@ import SwiftUI
       .withSymbolConfiguration(config)
       ?? NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "FoldBar")
     image?.isTemplate = true
-    let title = store.appearance.statusItemTitle(active: isActive, hiddenCount: count)
+    let title = store.appearance.statusItemTitle(
+      active: isActive, hiddenCount: count, swapped: store.swapped)
     item.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
     button.image = image
     button.title = title
     button.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
     button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
     button.toolTip = store.appearance.statusItemTooltip(
-      enabled: store.enabled, active: isActive, hiddenCount: count)
+      enabled: store.enabled, active: isActive, hiddenCount: count, swapped: store.swapped)
     updateFocusStatusItem()
+  }
+  private func isPointInMenuBar(_ loc: NSPoint) -> Bool {
+    guard let screen = NSScreen.screens.first(where: { $0.frame.contains(loc) }) else {
+      return false
+    }
+    let band = max(screen.safeAreaInsets.top, NSStatusBar.system.thickness) + 6
+    return loc.y >= screen.frame.maxY - band
+  }
+  private func syncSwapMonitor() {
+    swapIdle?.invalidate()
+    swapIdle = nil
+    if let swapMonitor {
+      NSEvent.removeMonitor(swapMonitor)
+      self.swapMonitor = nil
+    }
+    if store.swapped {
+      swapLastTouch = Date()
+      swapIdle = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        Task { @MainActor in
+          guard let self, self.store.swapped, self.store.autoClose else { return }
+          if Date().timeIntervalSince(self.swapLastTouch) >= 10
+            && !self.isPointInMenuBar(NSEvent.mouseLocation)
+          {
+            self.store.setSwapped(false)
+          }
+        }
+      }
+      swapMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) {
+        [weak self] _ in
+        guard let self else { return }
+        if self.isPointInMenuBar(NSEvent.mouseLocation) {
+          self.swapLastTouch = Date()
+        }
+      }
+    }
+    updateStatusButton()
   }
   private func closeWithoutAnimation() {
     guard panel.isShown else { return }
@@ -281,13 +343,23 @@ import SwiftUI
       time: event.timestamp, delta: Double(event.scrollingDeltaY), onBar: hit,
       momentum: !event.momentumPhase.isEmpty)
     {
-      store.editing = false
-      open()
+      if store.isSwapMode && store.enabled && store.canEnable {
+        store.toggleSwap()
+      } else {
+        store.editing = false
+        open()
+      }
     }
   }
   func applicationWillTerminate(_ notification: Notification) {
     idle?.invalidate()
     liveTimer?.invalidate()
+    swapIdle?.invalidate()
+    swapIdle = nil
+    if let swapMonitor {
+      NSEvent.removeMonitor(swapMonitor)
+      self.swapMonitor = nil
+    }
     if let focusItem {
       NSStatusBar.system.removeStatusItem(focusItem)
       self.focusItem = nil

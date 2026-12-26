@@ -39,6 +39,7 @@ enum ManagerTab: String, CaseIterable {
   @Published var hoveredTileID: String?
   @Published var hoveredRowID: String?
   @Published var active = false
+  @Published var swapped = false
   @Published var appearance: AppearanceConfig
   @Published var barMaxWidth: CGFloat = 540
   var close: () -> Void = {}
@@ -47,6 +48,9 @@ enum ManagerTab: String, CaseIterable {
   var changeWheel: () -> Void = {}
   var appearanceChanged: () -> Void = {}
   var focusChanged: () -> Void = {}
+  var swapStateChanged: () -> Void = {}
+
+  var isSwapMode: Bool { appearance.panelStyle == .swap }
 
   init() {
     let d = UserDefaults.standard
@@ -173,6 +177,10 @@ enum ManagerTab: String, CaseIterable {
     screenCaptureGranted = ScreenCaptureAccess.granted()
     conflict = manager()
     if !trusted || conflict != nil {
+      if swapped {
+        swapped = false
+        swapStateChanged()
+      }
       if enabled { setEnabled(false) }
       if !trusted {
         entries = []
@@ -344,7 +352,26 @@ enum ManagerTab: String, CaseIterable {
   func setPanelStyle(_ style: PanelStyle) {
     appearance.panelStyle = style
     defaults.set(style.rawValue, forKey: "panelStyle")
+    if style != .swap && swapped {
+      swapped = false
+      updateVisibility()
+      swapStateChanged()
+    }
     appearanceChanged()
+  }
+
+  func setSwapped(_ value: Bool) {
+    guard !value || (enabled && canEnable && isSwapMode) else { return }
+    guard swapped != value else { return }
+    swapped = value
+    updateVisibility()
+    appearanceChanged()
+    focusChanged()
+    swapStateChanged()
+  }
+
+  func toggleSwap() {
+    setSwapped(!swapped)
   }
 
   func setGridColumns(_ columns: Int) {
@@ -440,13 +467,17 @@ enum ManagerTab: String, CaseIterable {
     }
     enabled = shouldEnable
     defaults.set(enabled, forKey: "enabled")
+    if !enabled && swapped {
+      swapped = false
+      swapStateChanged()
+    }
     message = nil
     updateVisibility()
     appearanceChanged()
     focusChanged()
   }
 
-  func stop() {
+  private func releaseLease() {
     revision += 1
     stickyAllowed.removeAll()
     lease.stop()
@@ -455,6 +486,12 @@ enum ManagerTab: String, CaseIterable {
     active = false
     appearanceChanged()
     focusChanged()
+  }
+
+  func stop() {
+    swapped = false
+    releaseLease()
+    swapStateChanged()
   }
 
   private func failed(_ note: String) {
@@ -469,15 +506,22 @@ enum ManagerTab: String, CaseIterable {
     let ids = layout.allowList(
       running: usedIDs, detected: Set(entries.map(\.bundle)), enabled: enabled && supported,
       trusted: trusted, conflict: conflict != nil, installed: installed,
-      stickyAllowed: stickyAllowed)
+      stickyAllowed: stickyAllowed,
+      swapped: swapped)
     guard let ids else {
-      stop()
+      if swapped && enabled && canEnable {
+        releaseLease()
+      } else {
+        stop()
+      }
       return
     }
     guard ids != current else { return }
     // Keep the previous assertion active while the new allowlist activates (new-before-old swap).
-    stickyAllowed.formUnion(ids)
-    stickyAllowed.subtract(layout.order)
+    if !swapped {
+      stickyAllowed.formUnion(ids)
+      stickyAllowed.subtract(layout.order)
+    }
     revision += 1
     current = ids
     let ticket = revision

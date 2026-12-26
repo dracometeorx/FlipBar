@@ -622,7 +622,7 @@ struct Panel: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 136)
+            .frame(width: 160)
           }
           settingRow("图标大小") {
             Picker(
@@ -637,7 +637,8 @@ struct Panel: View {
             .labelsHidden()
             .frame(width: 136)
           }
-          if store.appearance.panelStyle == .grid {
+          switch store.appearance.panelStyle {
+          case .grid:
             settingRow("网格列数") {
               Picker(
                 "",
@@ -652,11 +653,16 @@ struct Panel: View {
               .labelsHidden()
               .frame(width: 136)
             }
-          } else {
+          case .bar:
             Toggle(
               "横条显示应用名称",
               isOn: Binding(get: { store.appearance.barShowLabels }, set: store.setBarShowLabels)
             )
+          case .swap:
+            Text("点击菜单栏图标（或滚轮）将在「常驻图标」与「收纳图标」之间原地翻页切换，无需录屏、100% 实时原生图标。右键图标可随时打开管理页或面板。")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
           }
         }
 
@@ -758,7 +764,7 @@ struct Panel: View {
             isOn: Binding(get: { store.scroll }, set: store.setScroll)
           )
           Toggle(
-            "闲置 15 秒后收起",
+            store.isSwapMode ? "闲置 10 秒后自动切回常驻页" : "闲置 15 秒后收起",
             isOn: Binding(get: { store.autoClose }, set: store.setClose)
           )
         }

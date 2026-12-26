@@ -54,6 +54,22 @@ import Foundation
     check(!afterHideOther.contains("other"))
     check(afterHideOther.contains("transient"))
 
+    // Page swap tests
+    let swapAllow = l.allowList(
+      running: ["one", "other", "extra", "com.apple.foo"], detected: ["one"], enabled: true,
+      trusted: true, conflict: false, installed: true, stickyAllowed: Set(firstAllow),
+      swapped: true)!
+    check(swapAllow.contains("one"))
+    check(swapAllow.contains(Layout.own))
+    check(swapAllow.contains("com.apple.foo"))
+    check(!swapAllow.contains("other"))
+    check(!swapAllow.contains("extra"))
+    check(!swapAllow.contains("transient"))
+    check(
+      l.allowList(
+        running: ["one", "com.apple.foo", Layout.own], detected: ["one"], enabled: true,
+        trusted: true, conflict: false, installed: true, swapped: true) == nil)
+
     // Wheel gate tests
     var wheel = WheelGate()
     check(!wheel.accept(time: 0, delta: 1, onBar: false, momentum: false))
@@ -254,6 +270,12 @@ import Foundation
     check(cfg.statusItemTooltip(enabled: true, active: true, hiddenCount: 3).contains("已收纳 3"))
     check(cfg.statusItemTooltip(enabled: true, active: false, hiddenCount: 3).contains("等待收纳就绪"))
     check(cfg.statusItemTooltip(enabled: false, active: false, hiddenCount: 0).contains("仅面板模式"))
+    check(PanelStyle.swap.title == "翻页")
+    cfg.showCountBadge = true
+    check(cfg.statusItemTitle(active: true, hiddenCount: 3, swapped: true).isEmpty)
+    check(
+      cfg.statusItemTooltip(enabled: true, active: true, hiddenCount: 3, swapped: true)
+        .contains("收纳页"))
 
     print(
       "\(n) checks passed. MenuBarClientCore configuration only (no activation): \(FBVisibility.checkConfiguration())"

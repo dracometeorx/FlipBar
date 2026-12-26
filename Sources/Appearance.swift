@@ -4,11 +4,13 @@ import Foundation
 enum PanelStyle: String, CaseIterable, Equatable {
   case grid
   case bar
+  case swap
 
   var title: String {
     switch self {
     case .grid: "网格"
     case .bar: "横条"
+    case .swap: "翻页"
     }
   }
 }
@@ -172,11 +174,17 @@ struct AppearanceConfig: Equatable {
     iconSize.barTileHeight(showLabel: barShowLabels) + 16
   }
 
-  func statusItemTitle(active: Bool, hiddenCount: Int) -> String {
-    (showCountBadge && active && hiddenCount > 0) ? " \(hiddenCount)" : ""
+  func statusItemTitle(active: Bool, hiddenCount: Int, swapped: Bool = false) -> String {
+    if swapped { return "" }
+    return (showCountBadge && active && hiddenCount > 0) ? " \(hiddenCount)" : ""
   }
 
-  func statusItemTooltip(enabled: Bool, active: Bool, hiddenCount: Int) -> String {
+  func statusItemTooltip(
+    enabled: Bool, active: Bool, hiddenCount: Int, swapped: Bool = false
+  ) -> String {
+    if swapped {
+      return "FoldBar · 正在显示收纳页（点击返回常驻页，右键管理）"
+    }
     if active && hiddenCount > 0 {
       return "FoldBar · 已收纳 \(hiddenCount) 个图标（点击展开，右键管理）"
     }

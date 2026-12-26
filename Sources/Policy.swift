@@ -22,15 +22,23 @@ struct Layout: Equatable {
   func allowList(
     running: Set<String>, detected: Set<String>, enabled: Bool,
     trusted: Bool, conflict: Bool, installed: Bool,
-    stickyAllowed: Set<String> = []
+    stickyAllowed: Set<String> = [],
+    swapped: Bool = false
   ) -> [String]? {
     guard enabled, trusted, !conflict, installed else { return nil }
     let hidden = running.intersection(detected).intersection(order)
     guard !hidden.isEmpty else { return nil }
-    return running.union(stickyAllowed).subtracting(hidden).union([
+    let essentials: Set<String> = [
       Self.own, "com.apple.controlcenter",
       "com.apple.systemuiserver", "com.apple.TextInputMenuAgent",
-    ]).sorted()
+    ]
+    if swapped {
+      let otherThirdParty = running.filter { Self.eligible($0) && !order.contains($0) }
+      guard !otherThirdParty.isEmpty else { return nil }
+      let systemRunning = running.filter { !Self.eligible($0) }
+      return systemRunning.union(hidden).union(essentials).sorted()
+    }
+    return running.union(stickyAllowed).subtracting(hidden).union(essentials).sorted()
   }
 }
 
