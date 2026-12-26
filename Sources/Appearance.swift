@@ -70,7 +70,6 @@ struct AppearanceConfig: Equatable {
   var menuBarIcon: MenuBarIcon = .chevron
   var showCountBadge: Bool = false
   var animateTransitions: Bool = true
-  var captureLiveIcons: Bool = true
   var showFocusProxy: Bool = true
   var hideMenuBarIcon: Bool = false
 
@@ -99,44 +98,6 @@ struct AppearanceConfig: Equatable {
       return "FoldBar · 等待收纳就绪（点击打开设置，右键管理）"
     }
     return "FoldBar · 未开启收纳（点击打开设置，右键管理）"
-  }
-}
-
-enum MenuBarCrop {
-  static func isValidMenuBarFrame(
-    _ frame: CGRect, displayFrame: CGRect, maxBarHeight: CGFloat = 64
-  ) -> Bool {
-    guard frame.minX.isFinite, frame.minY.isFinite, frame.width.isFinite, frame.height.isFinite,
-      displayFrame.minX.isFinite, displayFrame.minY.isFinite,
-      displayFrame.width.isFinite, displayFrame.height.isFinite
-    else { return false }
-    guard frame.width >= 8, frame.height >= 8, frame.width <= 360, frame.height <= maxBarHeight
-    else { return false }
-    guard displayFrame.intersects(frame) else { return false }
-    return frame.minY >= displayFrame.minY - 4 && frame.maxY <= displayFrame.minY + maxBarHeight + 8
-  }
-
-  static func pixelCropRect(
-    itemFrame: CGRect,
-    displayFrame: CGRect,
-    stripWidthPx: Int,
-    stripHeightPx: Int,
-    scale: CGFloat
-  ) -> CGRect? {
-    guard scale.isFinite, scale > 0, stripWidthPx > 0, stripHeightPx > 0 else { return nil }
-    guard isValidMenuBarFrame(itemFrame, displayFrame: displayFrame) else { return nil }
-    let localX = itemFrame.minX - displayFrame.minX
-    let localY = itemFrame.minY - displayFrame.minY
-    let raw = CGRect(
-      x: floor(localX * scale),
-      y: floor(localY * scale),
-      width: ceil(itemFrame.width * scale),
-      height: ceil(itemFrame.height * scale)
-    )
-    let bounds = CGRect(x: 0, y: 0, width: CGFloat(stripWidthPx), height: CGFloat(stripHeightPx))
-    let clamped = raw.intersection(bounds)
-    guard !clamped.isNull, clamped.width >= 4, clamped.height >= 4 else { return nil }
-    return clamped
   }
 }
 

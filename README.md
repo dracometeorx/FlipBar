@@ -26,8 +26,7 @@ macOS 27 · Apple Silicon · SwiftUI + AppKit · MIT
 
 ## 权限和数据
 
-- 默认只请求辅助功能，用于枚举第三方应用的 `AXExtrasMenuBar`、读取菜单栏项目名称/位置，并在点击时调用 `AXPress`（必要时 `AXShowMenu`）。不会读取下拉菜单内容。见 [Access.swift](Sources/Access.swift)。
-- 可选请求「屏幕录制」权限，用于通过 `ScreenCaptureKit` 在未隐藏期间捕获真实的菜单栏图标画面（在「外观 → 真实图标与系统状态」中可随时关闭或重新授权），未授权时自动回退为应用图标。见 [Capture.swift](Sources/Capture.swift)。
+- 默认只请求辅助功能，用于枚举第三方与系统菜单栏图标的 `AXExtrasMenuBar`、读取项目名称/位置及专注模式状态。无需屏幕录制权限，不会读取下拉菜单内容。见 [Access.swift](Sources/Access.swift)。
 - 独立设置窗口支持「常驻（固定右侧）/ 可扩展多页（第 1、2、3… 页）/ 始终隐藏」四档分类；翻页模式下左键或滚轮循环翻页，右键菜单可直达任意页，点击「应用排序到菜单栏」可通过合成 `⌘ + 拖动` 将目标页按设定顺序排布并自动恢复鼠标位置。见 [Policy.swift](Sources/Policy.swift) 与 [Reorder.swift](Sources/Reorder.swift)。
 - 切换白名单时采用「新断言激活后再释放旧断言」的重叠切换策略，并保留 `stickyAllowed` 以避免无关应用退出造成菜单栏图标闪烁。见 [Visibility.m](Sources/Visibility.m)。
 - 开启「收纳时在菜单栏代显勿扰/专注模式」后，收纳期间会通过辅助功能识别控制中心的专注模式状态并在 FoldBar 旁补充图标提示，点击可打开专注模式设置或弹窗。

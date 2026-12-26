@@ -357,43 +357,6 @@ struct SettingsView: View {
           }
         }
       }
-
-      VStack(alignment: .leading, spacing: 10) {
-        sectionTitle("真实菜单栏图标（屏幕录制）")
-        settingsCard {
-          VStack(alignment: .leading, spacing: 10) {
-            Toggle(
-              "显示真实菜单栏图标（用于布局设置预览）",
-              isOn: Binding(
-                get: { store.appearance.captureLiveIcons }, set: store.setCaptureLiveIcons)
-            )
-            .toggleStyle(.switch)
-            HStack(spacing: 8) {
-              Circle()
-                .fill(store.screenCaptureGranted ? Color.green : Color.orange)
-                .frame(width: 7, height: 7)
-              Text(store.screenCaptureGranted ? "屏幕录制已授权" : "未授权屏幕录制（自动回退应用图标）")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-              Spacer()
-              if store.screenCaptureGranted {
-                Button(store.capturingIcons ? "捕获中…" : "立即捕获") {
-                  store.recaptureLiveIcons()
-                }
-                .disabled(store.capturingIcons)
-              } else {
-                Button("前往授权") {
-                  ScreenCaptureAccess.request()
-                }
-                .buttonStyle(.borderedProminent)
-              }
-            }
-            Text("提示：「菜单栏翻页」模式直接在顶部渲染原生图标，无需屏幕录制权限。")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-          }
-        }
-      }
     }
   }
 
@@ -425,14 +388,6 @@ struct SettingsView: View {
                   MenuAccess.request()
                 }
               }
-            )
-            Divider()
-            diagnosticRow(
-              title: "屏幕录制权限（可选）",
-              ok: store.screenCaptureGranted,
-              status: store.screenCaptureGranted ? "已授权" : "未授权（不影响翻页模式）",
-              actionTitle: store.screenCaptureGranted ? nil : "打开设置",
-              action: store.screenCaptureGranted ? nil : { ScreenCaptureAccess.request() }
             )
             Divider()
             diagnosticRow(

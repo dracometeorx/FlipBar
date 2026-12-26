@@ -140,12 +140,6 @@ import SwiftUI
       let appearanceItem = menu.addItem(
         withTitle: "外观与菜单栏…", action: #selector(openAppearance), keyEquivalent: "")
       appearanceItem.target = self
-      if store.appearance.captureLiveIcons && store.screenCaptureGranted {
-        let captureItem = menu.addItem(
-          withTitle: "更新真实菜单栏图标", action: #selector(recaptureIcons), keyEquivalent: "")
-        captureItem.target = self
-        captureItem.isEnabled = !store.capturingIcons
-      }
       menu.addItem(.separator())
       if store.enabled {
         let restoreItem = menu.addItem(
@@ -190,7 +184,6 @@ import SwiftUI
   @objc private func openGeneralSettings() { showSettings(.general) }
   @objc private func manage() { showSettings(.icons) }
   @objc private func openAppearance() { showSettings(.appearance) }
-  @objc private func recaptureIcons() { store.recaptureLiveIcons() }
   @objc private func focusClicked() { store.openFocus() }
   @objc private func enableHiding() { store.setEnabled(true) }
   @objc private func restore() { store.setEnabled(false) }

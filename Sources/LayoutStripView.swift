@@ -371,7 +371,6 @@ struct MenuBarLayoutView: View {
   }
 
   private func iconChip(item: ItemDescriptor, bucket: IconBucket) -> some View {
-    let entry = store.entries.first { $0.bundle == item.bundle }
     let isSys = item.isSystem || SystemItemInfo.isSystemOrOwn(bundle: item.bundle)
     let actualBucket = store.layout.bucket(of: item.bundle)
     let isPinned = isSys || actualBucket == .alwaysVisible
@@ -385,14 +384,7 @@ struct MenuBarLayoutView: View {
     let isMatch = hasQuery && IconFilter.matches(name: item.displayName, bundle: item.bundle, query: query)
     let hovered = store.hoveredRowID == "chip-\(item.key)"
     let isDragging = store.draggingItemKey == item.key && store.draggingSourceBucket == bucket
-    let liveImg: NSImage? = isSys
-      ? nil
-      : store.liveIcon(
-        for: entry
-          ?? Extra(
-            bundle: item.bundle, pid: -1, index: 0, name: item.name, title: item.subLabel,
-            itemKey: item.key, subLabel: item.subLabel))
-    let fallbackAppIcon: NSImage? = isSys ? nil : store.appIcon(for: item.bundle)
+    let appIcon: NSImage? = isSys ? nil : store.appIcon(for: item.bundle)
     let itemsInBucket = store.stripItems(for: bucket)
     let pos = itemsInBucket.firstIndex(where: { $0.key == item.key }) ?? 0
 
@@ -417,15 +409,8 @@ struct MenuBarLayoutView: View {
             .lineLimit(1)
         }
       } else {
-        if let liveImg {
-          Image(nsImage: liveImg)
-            .interpolation(.high)
-            .resizable()
-            .scaledToFit()
-            .frame(maxWidth: 26, maxHeight: 18)
-            .frame(height: 18)
-        } else if let fallbackAppIcon {
-          Image(nsImage: fallbackAppIcon)
+        if let appIcon {
+          Image(nsImage: appIcon)
             .resizable()
             .scaledToFit()
             .frame(width: 20, height: 20)

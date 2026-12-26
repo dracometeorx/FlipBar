@@ -14,7 +14,6 @@ import SwiftUI
   private var refreshWork: DispatchWorkItem?
   private var stale = false
   private var scanningFocus = false
-  private var recaptureInProgress = false
   private let scanner = OperationQueue()
   private var appIconCache: [String: NSImage] = [:]
   private var appNameCache: [String: String] = [:]
@@ -23,9 +22,6 @@ import SwiftUI
   @Published var systemEntries: [Extra] = []
   @Published var layout: Layout
   @Published var trusted = MenuAccess.trusted()
-  @Published var screenCaptureGranted = ScreenCaptureAccess.granted()
-  @Published var liveIcons: [String: NSImage] = [:]
-  @Published var capturingIcons = false
   @Published var focusInfo: FocusInfo = .inactive
   @Published var scanning = false
   @Published var conflict: String?
@@ -85,14 +81,12 @@ import SwiftUI
     let menuBarIcon = MenuBarIcon(rawValue: d.string(forKey: "menuBarIcon") ?? "") ?? .chevron
     let showCountBadge = d.bool(forKey: "showCountBadge")
     let animateTransitions = d.object(forKey: "animateTransitions") as? Bool ?? true
-    let captureLiveIcons = d.object(forKey: "captureLiveIcons") as? Bool ?? true
     let showFocusProxy = d.object(forKey: "showFocusProxy") as? Bool ?? true
     let hideMenuBarIcon = d.bool(forKey: "hideMenuBarIcon")
     appearance = AppearanceConfig(
       menuBarIcon: menuBarIcon,
       showCountBadge: showCountBadge,
       animateTransitions: animateTransitions,
-      captureLiveIcons: captureLiveIcons,
       showFocusProxy: showFocusProxy,
       hideMenuBarIcon: hideMenuBarIcon
     )
@@ -182,11 +176,6 @@ import SwiftUI
     return nil
   }
 
-  func liveIcon(for entry: Extra) -> NSImage? {
-    guard appearance.captureLiveIcons else { return nil }
-    return liveIcons[entry.iconKey] ?? liveIcons[entry.fallbackIconKey]
-  }
-
   func start() {
     scanner.maxConcurrentOperationCount = 4
     scanner.qualityOfService = .utility
@@ -200,10 +189,6 @@ import SwiftUI
     timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
       Task { @MainActor in
         guard let self else { return }
-        let scGranted = ScreenCaptureAccess.granted()
-        if self.screenCaptureGranted != scGranted {
-          self.screenCaptureGranted = scGranted
-        }
         let nowIDs = self.runningIDs()
         let tracked = self.layout.allExplicitIDs()
         let trackedNow = nowIDs.intersection(tracked)
@@ -264,7 +249,6 @@ import SwiftUI
 
   func refresh() {
     trusted = MenuAccess.trusted()
-    screenCaptureGranted = ScreenCaptureAccess.granted()
     conflict = manager()
     if !trusted || conflict != nil {
       if activePageIndex != 0 {
@@ -332,78 +316,10 @@ import SwiftUI
       }
       if self.entries != result { self.entries = result }
       if self.systemEntries != sysResult { self.systemEntries = sysResult }
-      if !self.recaptureInProgress && !self.reordering {
+      if !self.reordering {
         self.updateVisibility()
-        self.captureVisibleIconsIfNeeded(from: self.entries)
       }
       self.appearanceChanged()
-    }
-  }
-
-  func captureVisibleIconsIfNeeded(from snapshot: [Extra]) {
-    guard appearance.captureLiveIcons, screenCaptureGranted, !active, !enabled, !capturingIcons,
-      !snapshot.isEmpty
-    else { return }
-    capturingIcons = true
-    Task { @MainActor [weak self] in
-      let captured = await LiveIconCapture.capture(items: snapshot)
-      guard let self else { return }
-      self.capturingIcons = false
-      if !captured.isEmpty {
-        for (key, img) in captured {
-          self.liveIcons[key] = img
-        }
-      }
-    }
-  }
-
-  func recaptureLiveIcons() {
-    let granted = ScreenCaptureAccess.granted()
-    screenCaptureGranted = granted
-    guard granted else {
-      ScreenCaptureAccess.request()
-      return
-    }
-    guard !capturingIcons, !recaptureInProgress, !reordering, trusted else { return }
-    if !active {
-      let currentEntries = entries
-      if currentEntries.isEmpty {
-        refresh()
-      } else {
-        capturingIcons = true
-        Task { @MainActor [weak self] in
-          let fresh = await self?.scanEntriesNow() ?? currentEntries
-          guard let self else { return }
-          if !fresh.isEmpty { self.entries = fresh }
-          let captured = await LiveIconCapture.capture(items: fresh)
-          for (key, img) in captured {
-            self.liveIcons[key] = img
-          }
-          self.capturingIcons = false
-        }
-      }
-      return
-    }
-
-    recaptureInProgress = true
-    capturingIcons = true
-    lease.stop()
-    current = nil
-    pending = false
-    Task { @MainActor [weak self] in
-      try? await Task.sleep(nanoseconds: 350_000_000)
-      guard let self else { return }
-      let fresh = await self.scanEntriesNow()
-      if !fresh.isEmpty { self.entries = fresh }
-      let captured = await LiveIconCapture.capture(items: fresh)
-      for (key, img) in captured {
-        self.liveIcons[key] = img
-      }
-      self.recaptureInProgress = false
-      self.capturingIcons = false
-      self.updateVisibility()
-      self.appearanceChanged()
-      self.focusChanged()
     }
   }
 
@@ -442,10 +358,6 @@ import SwiftUI
         continuation.resume(returning: (sorted, sysSorted))
       }
     }
-  }
-
-  private func scanEntriesNow() async -> [Extra] {
-    await scanEntriesAndSystemNow().thirdParty
   }
 
   // MARK: - Bucket & Page Management
@@ -812,16 +724,6 @@ import SwiftUI
   func setAnimateTransitions(_ value: Bool) {
     appearance.animateTransitions = value
     defaults.set(value, forKey: "animateTransitions")
-    appearanceChanged()
-  }
-
-  func setCaptureLiveIcons(_ value: Bool) {
-    appearance.captureLiveIcons = value
-    defaults.set(value, forKey: "captureLiveIcons")
-    screenCaptureGranted = ScreenCaptureAccess.granted()
-    if value && screenCaptureGranted && !active {
-      captureVisibleIconsIfNeeded(from: entries)
-    }
     appearanceChanged()
   }
 

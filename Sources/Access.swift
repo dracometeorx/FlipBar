@@ -15,8 +15,6 @@ struct Extra: Identifiable, Equatable {
   let symbolName: String?
 
   var id: String { "\(pid):\(index)" }
-  var iconKey: String { itemKey }
-  var fallbackIconKey: String { "\(bundle)#\(index)" }
   var descriptor: ItemDescriptor {
     ItemDescriptor(
       key: itemKey,

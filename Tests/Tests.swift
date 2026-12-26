@@ -721,24 +721,6 @@ import Foundation
 
     var cfg = AppearanceConfig()
 
-    // MenuBarCrop tests (kept intact for Screen Recording evaluation)
-    let display = CGRect(x: 0, y: 0, width: 1470, height: 956)
-    let validItem = CGRect(x: 1100, y: 4, width: 32, height: 24)
-    check(MenuBarCrop.isValidMenuBarFrame(validItem, displayFrame: display))
-    let cropRect = MenuBarCrop.pixelCropRect(
-      itemFrame: validItem, displayFrame: display, stripWidthPx: 2940, stripHeightPx: 88, scale: 2)
-    check(cropRect == CGRect(x: 2200, y: 8, width: 64, height: 48))
-
-    let edgeItem = CGRect(x: 1450, y: 4, width: 32, height: 24)
-    let edgeCrop = MenuBarCrop.pixelCropRect(
-      itemFrame: edgeItem, displayFrame: display, stripWidthPx: 2940, stripHeightPx: 88, scale: 2)
-    check(edgeCrop == CGRect(x: 2900, y: 8, width: 40, height: 48))
-
-    check(!MenuBarCrop.isValidMenuBarFrame(CGRect(x: 100, y: 120, width: 30, height: 24), displayFrame: display))
-    check(!MenuBarCrop.isValidMenuBarFrame(CGRect(x: 100, y: 4, width: 0, height: 24), displayFrame: display))
-    check(!MenuBarCrop.isValidMenuBarFrame(CGRect(x: 100, y: 4, width: 400, height: 24), displayFrame: display))
-    check(!MenuBarCrop.isValidMenuBarFrame(CGRect(x: 2000, y: 4, width: 30, height: 24), displayFrame: display))
-
     cfg.showCountBadge = false
     check(cfg.statusItemTitle(active: true, hiddenCount: 3).isEmpty)
     cfg.showCountBadge = true
