@@ -78,12 +78,107 @@ enum ItemKey {
   }
 }
 
+enum SystemItemInfo {
+  static func isSystemOrOwn(bundle: String) -> Bool {
+    bundle == Layout.own || bundle.lowercased().hasPrefix("com.apple.")
+  }
+
+  static func isSystemOrOwn(key: String) -> Bool {
+    isSystemOrOwn(bundle: ItemKey.bundle(from: key))
+  }
+
+  static func isImmovableAnchor(bundle: String, identifier: String, title: String) -> Bool {
+    guard bundle == "com.apple.controlcenter" || bundle == "com.apple.systemuiserver" else {
+      return false
+    }
+    let combined = "\(identifier) \(title)".lowercased()
+    let anchors = [
+      "bentobox", "control center", "控制中心",
+      "clock", "时钟",
+      "focus", "专注", "勿扰", "donotdisturb", "dnd",
+    ]
+    return anchors.contains(where: { combined.contains($0) })
+  }
+
+  static func displayMetadata(
+    bundle: String, identifier: String, title: String
+  ) -> (name: String, symbol: String) {
+    if bundle == Layout.own {
+      return ("FoldBar", "chevron.down")
+    }
+    if bundle == "com.apple.TextInputMenuAgent" {
+      return ("输入法", "character.textbox")
+    }
+    let combined = "\(identifier) \(title)".lowercased()
+    if combined.contains("wifi") || combined.contains("wi-fi") || combined.contains("无线局域网") {
+      return ("Wi-Fi", "wifi")
+    }
+    if combined.contains("bluetooth") || combined.contains("蓝牙") {
+      return ("蓝牙", "antenna.radiowaves.left.and.right")
+    }
+    if combined.contains("battery") || combined.contains("电池") {
+      return ("电池", "battery.100")
+    }
+    if combined.contains("sound") || combined.contains("volume") || combined.contains("声音")
+      || combined.contains("音量")
+    {
+      return ("声音", "speaker.wave.2.fill")
+    }
+    if combined.contains("display") || combined.contains("显示器") {
+      return ("显示器", "sun.max.fill")
+    }
+    if combined.contains("airdrop") || combined.contains("隔空投送") {
+      return ("隔空投送", "dot.radiowaves.up.forward")
+    }
+    if combined.contains("nowplaying") || combined.contains("播放") {
+      return ("播放中", "play.circle")
+    }
+    if combined.contains("screenmirroring") || combined.contains("隔空播放")
+      || combined.contains("屏幕镜像")
+    {
+      return ("屏幕镜像", "rectangle.on.rectangle")
+    }
+    if combined.contains("siri") {
+      return ("Siri", "sparkles")
+    }
+    if combined.contains("timemachine") || combined.contains("时间机器") {
+      return ("时间机器", "clock.arrow.circlepath")
+    }
+    if combined.contains("vpn") {
+      return ("VPN", "lock.shield")
+    }
+    let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanID = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (!cleanTitle.isEmpty ? cleanTitle : (!cleanID.isEmpty ? cleanID : bundle), "macwindow")
+  }
+}
+
 struct ItemDescriptor: Equatable {
   let key: String
   let bundle: String
   let name: String
   let subLabel: String
   let frame: CGRect?
+  let isSystem: Bool
+  let symbolName: String?
+
+  init(
+    key: String,
+    bundle: String,
+    name: String,
+    subLabel: String,
+    frame: CGRect?,
+    isSystem: Bool = false,
+    symbolName: String? = nil
+  ) {
+    self.key = key
+    self.bundle = bundle
+    self.name = name
+    self.subLabel = subLabel
+    self.frame = frame
+    self.isSystem = isSystem
+    self.symbolName = symbolName
+  }
 
   var displayName: String {
     subLabel.isEmpty ? name : "\(name) · \(subLabel)"
@@ -190,15 +285,19 @@ struct Layout: Equatable {
     func clean(_ ids: [String]) -> [String] {
       ids.filter { Self.eligible($0) && seen.insert($0).inserted }
     }
-    func cleanKeys(_ keys: [String], allowedBundles: Set<String>) -> [String] {
+    func cleanKeys(_ keys: [String], allowedBundles: Set<String>, allowSystem: Bool = false)
+      -> [String]
+    {
       var seenKeys = Set<String>()
       return keys.filter { key in
-        allowedBundles.contains(ItemKey.bundle(from: key)) && seenKeys.insert(key).inserted
+        let b = ItemKey.bundle(from: key)
+        let ok = allowedBundles.contains(b) || (allowSystem && SystemItemInfo.isSystemOrOwn(bundle: b))
+        return ok && seenKeys.insert(key).inserted
       }
     }
     alwaysVisible = clean(snapshot.alwaysVisible)
     alwaysVisibleItemOrder = cleanKeys(
-      snapshot.alwaysVisibleItemOrder, allowedBundles: Set(alwaysVisible))
+      snapshot.alwaysVisibleItemOrder, allowedBundles: Set(alwaysVisible), allowSystem: true)
     var builtPages: [MenuPage] = snapshot.pages.enumerated().map { idx, page in
       let trimmed = page.name.trimmingCharacters(in: .whitespacesAndNewlines)
       let name = trimmed.isEmpty ? "第 \(idx + 1) 页" : trimmed
@@ -269,9 +368,12 @@ struct Layout: Equatable {
 
   mutating func setItemOrder(_ keys: [String], for bucket: IconBucket) {
     let allowed = Set(apps(in: bucket))
+    let allowSystem = (bucket == .alwaysVisible)
     var seen = Set<String>()
     let cleaned = keys.filter {
-      allowed.contains(ItemKey.bundle(from: $0)) && seen.insert($0).inserted
+      let b = ItemKey.bundle(from: $0)
+      let ok = allowed.contains(b) || (allowSystem && SystemItemInfo.isSystemOrOwn(bundle: b))
+      return ok && seen.insert($0).inserted
     }
     switch bucket {
     case .alwaysVisible:
@@ -343,13 +445,18 @@ struct Layout: Equatable {
 
   func resolvedItemOrder(for bucket: IconBucket, liveItems: [ItemDescriptor]) -> [String] {
     let bucketApps = apps(in: bucket)
-    guard !bucketApps.isEmpty else { return [] }
+    let includeSystem = (bucket == .alwaysVisible)
+    let liveSystemItems = includeSystem ? liveItems.filter { $0.isSystem || SystemItemInfo.isSystemOrOwn(key: $0.key) } : []
+    if bucketApps.isEmpty && liveSystemItems.isEmpty { return [] }
     let bucketAppSet = Set(bucketApps)
     let stored = storedItemOrder(for: bucket)
 
     var liveByBundle: [String: [ItemDescriptor]] = [:]
     var liveKeySet = Set<String>()
-    for item in liveItems where bucketAppSet.contains(item.bundle) {
+    for item in liveItems
+    where bucketAppSet.contains(item.bundle)
+      || (includeSystem && (item.isSystem || SystemItemInfo.isSystemOrOwn(key: item.key)))
+    {
       liveByBundle[item.bundle, default: []].append(item)
       liveKeySet.insert(item.key)
     }
@@ -357,18 +464,26 @@ struct Layout: Equatable {
     var result: [String] = []
     var seen = Set<String>()
 
-    // 1. Keep valid stored order keys.
+    // 1. Keep valid stored order keys (pinned third-party apps + live system/own items).
     for key in stored {
       let bundle = ItemKey.bundle(from: key)
-      guard bucketAppSet.contains(bundle), !seen.contains(key) else { continue }
-      let isLiveBundle = liveByBundle[bundle] != nil
-      if !isLiveBundle || liveKeySet.contains(key) {
-        result.append(key)
-        seen.insert(key)
+      let isSys = includeSystem && SystemItemInfo.isSystemOrOwn(bundle: bundle)
+      guard (bucketAppSet.contains(bundle) || isSys), !seen.contains(key) else { continue }
+      if isSys {
+        if liveKeySet.contains(key) {
+          result.append(key)
+          seen.insert(key)
+        }
+      } else {
+        let isLiveBundle = liveByBundle[bundle] != nil
+        if !isLiveBundle || liveKeySet.contains(key) {
+          result.append(key)
+          seen.insert(key)
+        }
       }
     }
 
-    // 2. Append any live items not yet present in stored order, following bucket app order.
+    // 2. Append any live third-party items not yet present in stored order.
     for bundle in bucketApps {
       if let liveForApp = liveByBundle[bundle] {
         for item in liveForApp where !seen.contains(item.key) {
@@ -376,12 +491,22 @@ struct Layout: Equatable {
           seen.insert(item.key)
         }
       } else {
-        // Offline app with no stored sub-item keys: keep a single bundle placeholder key.
         let hasAnyKey = result.contains { ItemKey.bundle(from: $0) == bundle }
         if !hasAnyKey && !seen.contains(bundle) {
           result.append(bundle)
           seen.insert(bundle)
         }
+      }
+    }
+
+    // 3. Append any movable system/own items not yet stored, ordered left-to-right by frame.
+    if includeSystem {
+      let sortedSys = liveSystemItems.sorted {
+        ($0.frame?.midX ?? 0) < ($1.frame?.midX ?? 0)
+      }
+      for item in sortedSys where !seen.contains(item.key) {
+        result.append(item.key)
+        seen.insert(item.key)
       }
     }
 
@@ -424,6 +549,21 @@ struct Layout: Equatable {
     before targetKey: String?,
     liveItems: [ItemDescriptor]
   ) {
+    // System items and FoldBar itself can only be reordered inside alwaysVisible.
+    if SystemItemInfo.isSystemOrOwn(key: draggedKey) {
+      guard targetBucket == .alwaysVisible else { return }
+      var order = resolvedItemOrder(for: .alwaysVisible, liveItems: liveItems)
+      guard let srcIdx = order.firstIndex(of: draggedKey) else { return }
+      let movingKey = order.remove(at: srcIdx)
+      if let targetKey, targetKey != movingKey, let dstIdx = order.firstIndex(of: targetKey) {
+        order.insert(movingKey, at: dstIdx)
+      } else {
+        order.append(movingKey)
+      }
+      setItemOrder(order, for: .alwaysVisible)
+      return
+    }
+
     let draggedBundle = ItemKey.bundle(from: draggedKey)
     guard Self.eligible(draggedBundle) else { return }
 

@@ -11,12 +11,22 @@ struct Extra: Identifiable, Equatable {
   let itemKey: String
   let subLabel: String
   let frame: CGRect?
+  let isSystem: Bool
+  let symbolName: String?
 
   var id: String { "\(pid):\(index)" }
   var iconKey: String { itemKey }
   var fallbackIconKey: String { "\(bundle)#\(index)" }
   var descriptor: ItemDescriptor {
-    ItemDescriptor(key: itemKey, bundle: bundle, name: name, subLabel: subLabel, frame: frame)
+    ItemDescriptor(
+      key: itemKey,
+      bundle: bundle,
+      name: name,
+      subLabel: subLabel,
+      frame: frame,
+      isSystem: isSystem,
+      symbolName: symbolName
+    )
   }
 
   init(
@@ -28,7 +38,9 @@ struct Extra: Identifiable, Equatable {
     identifier: String = "",
     itemKey: String? = nil,
     subLabel: String = "",
-    frame: CGRect? = nil
+    frame: CGRect? = nil,
+    isSystem: Bool = false,
+    symbolName: String? = nil
   ) {
     self.bundle = bundle
     self.pid = pid
@@ -39,6 +51,8 @@ struct Extra: Identifiable, Equatable {
     self.itemKey = itemKey ?? (title.isEmpty ? "\(bundle)#\(index)" : "\(bundle)#\(index)#\(title)")
     self.subLabel = subLabel
     self.frame = frame
+    self.isSystem = isSystem
+    self.symbolName = symbolName
   }
 }
 
@@ -81,8 +95,8 @@ enum MenuAccess {
   }
 
   private static func label(_ item: AXUIElement) -> String {
-    for key in [kAXDescriptionAttribute, kAXTitleAttribute] {
-      let s = stringValue(item, key)
+    for key in [kAXDescriptionAttribute, kAXTitleAttribute, kAXHelpAttribute] {
+      let s = stringValue(item, key).trimmingCharacters(in: .whitespacesAndNewlines)
       if !s.isEmpty { return String(s.prefix(64)) }
     }
     return ""
@@ -161,6 +175,96 @@ enum MenuAccess {
     }
   }
 
+  static func scanSystemItems(ownFrame: CGRect?) -> [Extra] {
+    guard trusted() else { return [] }
+    let systemBundles = [
+      "com.apple.controlcenter",
+      "com.apple.TextInputMenuAgent",
+      "com.apple.systemuiserver",
+    ]
+    var results: [Extra] = []
+
+    for bundle in systemBundles {
+      guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
+      else { continue }
+      let items = children(app.processIdentifier)
+      let rawRows: [(index: Int, identifier: String, title: String, frame: CGRect)] =
+        items.enumerated().compactMap { index, item in
+          AXUIElementSetMessagingTimeout(item, 0.18)
+          let identifier = String(stringValue(item, kAXIdentifierAttribute).prefix(64))
+          let title = label(item)
+          if SystemItemInfo.isImmovableAnchor(
+            bundle: bundle, identifier: identifier, title: title)
+          {
+            return nil
+          }
+          guard let rect = frame(of: item), rect.width >= 6, rect.height >= 6 else { return nil }
+          return (index, identifier, title, rect)
+        }
+
+      var idCounts: [String: Int] = [:]
+      var titleCounts: [String: Int] = [:]
+      for row in rawRows {
+        let cleanID = row.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanID.isEmpty { idCounts[cleanID, default: 0] += 1 }
+        let cleanTitle = row.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanTitle.isEmpty { titleCounts[cleanTitle, default: 0] += 1 }
+      }
+      let dupIDs = Set(idCounts.filter { $0.value > 1 }.keys)
+      let dupTitles = Set(titleCounts.filter { $0.value > 1 }.keys)
+      let count = rawRows.count
+
+      for row in rawRows {
+        let meta = SystemItemInfo.displayMetadata(
+          bundle: bundle, identifier: row.identifier, title: row.title)
+        let key = ItemKey.make(
+          bundle: bundle,
+          identifier: row.identifier,
+          title: row.title,
+          index: row.index,
+          siblingCount: count,
+          duplicateIdentifiers: dupIDs,
+          duplicateTitles: dupTitles
+        )
+        results.append(
+          Extra(
+            bundle: bundle,
+            pid: app.processIdentifier,
+            index: row.index,
+            name: meta.name,
+            title: row.title,
+            identifier: row.identifier,
+            itemKey: key,
+            subLabel: "",
+            frame: row.frame,
+            isSystem: true,
+            symbolName: meta.symbol
+          )
+        )
+      }
+    }
+
+    if let ownFrame, ownFrame.width >= 6, ownFrame.height >= 6 {
+      results.append(
+        Extra(
+          bundle: Layout.own,
+          pid: ProcessInfo.processInfo.processIdentifier,
+          index: 0,
+          name: "FoldBar",
+          title: "FoldBar",
+          identifier: "FoldBar",
+          itemKey: Layout.own,
+          subLabel: "",
+          frame: ownFrame,
+          isSystem: true,
+          symbolName: nil
+        )
+      )
+    }
+
+    return results.sorted { ($0.frame?.midX ?? 0) < ($1.frame?.midX ?? 0) }
+  }
+
   // Reacquire the actual status item after any relaunch or layout change.
   static func open(_ entry: Extra) -> Bool {
     guard trusted(),
@@ -170,7 +274,8 @@ enum MenuAccess {
     guard choices.indices.contains(entry.index) else { return false }
     var item = choices[entry.index]
     if choices.count > 1 {
-      if !entry.identifier.isEmpty && stringValue(item, kAXIdentifierAttribute) != entry.identifier {
+      if !entry.identifier.isEmpty && stringValue(item, kAXIdentifierAttribute) != entry.identifier
+      {
         if let match = choices.first(where: {
           stringValue($0, kAXIdentifierAttribute) == entry.identifier
         }) {

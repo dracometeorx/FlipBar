@@ -52,6 +52,7 @@ import SwiftUI
     store.focusChanged = { [weak self] in self?.updateFocusStatusItem() }
     store.swapStateChanged = { [weak self] in self?.syncSwapMonitor() }
     store.openSettingsWindow = { [weak self] section in self?.showSettings(section) }
+    store.ownStatusItemFrame = { [weak self] in self?.ownStatusItemQuartzFrame() }
     store.start()
     updateStatusButton()
     updateFocusStatusItem()
@@ -97,6 +98,18 @@ import SwiftUI
     mainMenu.addItem(windowMenuItem)
 
     NSApp.mainMenu = mainMenu
+  }
+
+  private func ownStatusItemQuartzFrame() -> CGRect? {
+    guard let rect = item?.button?.window?.frame,
+      let primaryHeight = NSScreen.screens.first?.frame.height
+    else { return nil }
+    return CGRect(
+      x: rect.minX,
+      y: primaryHeight - rect.maxY,
+      width: rect.width,
+      height: rect.height
+    )
   }
 
   private func showSettings(_ section: SettingsSection) {

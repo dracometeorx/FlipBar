@@ -307,6 +307,88 @@ import Foundation
     dl.dropItem("app.c", into: .alwaysHidden, before: nil, liveItems: dropLive)
     check(dl.bucket(of: "app.c") == .alwaysHidden)
 
+    // SystemItemInfo & movable system icons in alwaysVisible tests
+    check(SystemItemInfo.isSystemOrOwn(bundle: Layout.own))
+    check(SystemItemInfo.isSystemOrOwn(bundle: "com.apple.controlcenter"))
+    check(SystemItemInfo.isSystemOrOwn(key: "com.apple.controlcenter::id:Battery"))
+    check(!SystemItemInfo.isSystemOrOwn(bundle: "eu.exelban.Stats"))
+    check(
+      SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.controlcenter", identifier: "BentoBox-0", title: "Control Center"))
+    check(
+      SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.controlcenter", identifier: "Clock", title: "16:10"))
+    check(
+      SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.controlcenter", identifier: "FocusModes", title: "Focus"))
+    check(
+      !SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.controlcenter", identifier: "Battery", title: "100%"))
+    check(
+      !SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.controlcenter", identifier: "WiFi", title: "Wi-Fi"))
+    check(
+      SystemItemInfo.displayMetadata(
+        bundle: "com.apple.controlcenter", identifier: "Battery", title: "100%"
+      ).name == "电池")
+    check(
+      SystemItemInfo.displayMetadata(
+        bundle: "com.apple.TextInputMenuAgent", identifier: "Item-0", title: ""
+      ).name == "输入法")
+
+    var sl = Layout([])
+    sl.assign("eu.exelban.Stats", to: .alwaysVisible)
+    let sysInput = ItemDescriptor(
+      key: "com.apple.TextInputMenuAgent", bundle: "com.apple.TextInputMenuAgent", name: "输入法",
+      subLabel: "", frame: CGRect(x: 1100, y: 4, width: 24, height: 24), isSystem: true,
+      symbolName: "character.textbox")
+    let sysBattery = ItemDescriptor(
+      key: "com.apple.controlcenter::id:Battery", bundle: "com.apple.controlcenter", name: "电池",
+      subLabel: "", frame: CGRect(x: 1140, y: 4, width: 40, height: 24), isSystem: true,
+      symbolName: "battery.100")
+    let sysWiFi = ItemDescriptor(
+      key: "com.apple.controlcenter::id:WiFi", bundle: "com.apple.controlcenter", name: "Wi-Fi",
+      subLabel: "", frame: CGRect(x: 1190, y: 4, width: 24, height: 24), isSystem: true,
+      symbolName: "wifi")
+    let sysFoldBar = ItemDescriptor(
+      key: Layout.own, bundle: Layout.own, name: "FoldBar", subLabel: "",
+      frame: CGRect(x: 1060, y: 4, width: 24, height: 24), isSystem: true, symbolName: nil)
+    let pinnedStats = ItemDescriptor(
+      key: "eu.exelban.Stats", bundle: "eu.exelban.Stats", name: "Stats", subLabel: "",
+      frame: CGRect(x: 1020, y: 4, width: 32, height: 24))
+    let sysLive = [pinnedStats, sysFoldBar, sysInput, sysBattery, sysWiFi]
+
+    // Default alwaysVisible includes pinned third-party apps + movable system items sorted by X
+    let defaultPinned = sl.resolvedItemOrder(for: .alwaysVisible, liveItems: sysLive)
+    check(
+      defaultPinned == [
+        pinnedStats.key, sysFoldBar.key, sysInput.key, sysBattery.key, sysWiFi.key,
+      ])
+    // Drag Stats to the RIGHT of Battery (before Wi-Fi)
+    sl.dropItem(pinnedStats.key, into: .alwaysVisible, before: sysWiFi.key, liveItems: sysLive)
+    check(
+      sl.resolvedItemOrder(for: .alwaysVisible, liveItems: sysLive) == [
+        sysFoldBar.key, sysInput.key, sysBattery.key, pinnedStats.key, sysWiFi.key,
+      ])
+    // Refuse dragging system items or FoldBar out of alwaysVisible
+    sl.dropItem(sysBattery.key, into: .page(1), before: nil, liveItems: sysLive)
+    sl.dropItem(sysFoldBar.key, into: .alwaysHidden, before: nil, liveItems: sysLive)
+    check(
+      sl.resolvedItemOrder(for: .alwaysVisible, liveItems: sysLive) == [
+        sysFoldBar.key, sysInput.key, sysBattery.key, pinnedStats.key, sysWiFi.key,
+      ])
+    // Planner moves Stats to the right of Battery when Stats is currently left of Battery
+    let curSys = [
+      VisibleBarItem(key: sysFoldBar.key, bundle: sysFoldBar.bundle, frame: sysFoldBar.frame!),
+      VisibleBarItem(key: pinnedStats.key, bundle: pinnedStats.bundle, frame: CGRect(x: 1090, y: 4, width: 32, height: 24)),
+      VisibleBarItem(key: sysBattery.key, bundle: sysBattery.bundle, frame: CGRect(x: 1140, y: 4, width: 40, height: 24)),
+      VisibleBarItem(key: sysWiFi.key, bundle: sysWiFi.bundle, frame: CGRect(x: 1190, y: 4, width: 24, height: 24)),
+    ]
+    let desiredSys = [sysFoldBar.key, sysBattery.key, pinnedStats.key, sysWiFi.key]
+    let sysMove = MenuBarReorderPlanner.nextMove(
+      visibleItems: curSys, desiredOrder: desiredSys, safeMinX: 825)!
+    check(sysMove.key == sysBattery.key)
+
     // Wheel gate tests
     var wheel = WheelGate()
     check(!wheel.accept(time: 0, delta: 1, onBar: false, momentum: false))

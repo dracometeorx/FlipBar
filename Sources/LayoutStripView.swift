@@ -17,7 +17,7 @@ struct MenuBarLayoutView: View {
         Image(systemName: "lightbulb")
           .font(.system(size: 13))
           .foregroundStyle(.secondary)
-        Text("提示：跨条拖拽即可分类或换页，条内左右拖拽调整顺序；也可直接在顶部菜单栏按住 ⌘ 拖动。")
+        Text("提示：跨条拖拽即可分类或换页，条内左右拖拽调整顺序；系统图标（电池、Wi-Fi、输入法）和 FoldBar 可在「常驻区」内自由排布。")
           .font(.callout)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
@@ -39,7 +39,7 @@ struct MenuBarLayoutView: View {
           VStack(alignment: .leading, spacing: 3) {
             Text("需要辅助功能权限")
               .font(.headline)
-            Text("授权后 FoldBar 才能扫描、分类并排序第三方菜单栏应用图标。")
+            Text("授权后 FoldBar 才能扫描、分类并排序菜单栏图标。")
               .font(.callout)
               .foregroundStyle(.secondary)
           }
@@ -85,6 +85,7 @@ struct MenuBarLayoutView: View {
         )
 
         Button {
+          store.syncOrderFromMenuBar(for: .alwaysVisible)
           store.syncOrderFromMenuBar(for: .page(store.activePageIndex))
         } label: {
           Label("读取当前顺序", systemImage: "arrow.down.to.line")
@@ -134,9 +135,9 @@ struct MenuBarLayoutView: View {
         stripSection(
           bucket: .alwaysVisible,
           title: "常驻区",
-          subtitle: "每一页都会显示 · 固定在菜单栏右侧",
+          subtitle: "每一页都会显示 · 可与电池、Wi-Fi、输入法、FoldBar 混排",
           tint: Color(red: 0.14, green: 0.56, blue: 0.62),
-          showSystemAnchor: false
+          showSystemAnchor: true
         )
 
         ForEach(Array(store.layout.pages.enumerated()), id: \.element.id) { idx, page in
@@ -159,7 +160,7 @@ struct MenuBarLayoutView: View {
       }
       .padding(.top, 2)
 
-      Text("说明：受 macOS 27 系统接口限制，多图标应用（如 Stats）跨条拖拽会整组跟随换页；但在同一横条内可以逐个子图标自由穿插排序。")
+      Text("说明：控制中心与时钟为系统最右侧固定锚点。电池、Wi-Fi、输入法等系统图标及 FoldBar 仅可在「常驻区」内左右调整位置；多图标应用（如 Stats）跨条拖拽会整组跟随换页。")
         .font(.caption)
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
@@ -279,11 +280,11 @@ struct MenuBarLayoutView: View {
           }
           .controlSize(.mini)
           .disabled(store.reordering || !store.enabled || !store.canEnable || !store.trusted)
-          .help("对齐右侧常驻组在顶部菜单栏的顺序")
+          .help("对齐常驻区（含系统图标与 FoldBar）在顶部菜单栏的顺序")
         }
       }
 
-      // Simulated horizontal menu bar strip (right-aligned like macOS)
+      // Simulated horizontal menu bar strip (right-aligned, responsive via GeometryReader)
       ZStack {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
           .fill(
@@ -304,37 +305,40 @@ struct MenuBarLayoutView: View {
               )
           )
 
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 4) {
-            Spacer(minLength: 10)
+        GeometryReader { geo in
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+              Spacer(minLength: 10)
 
-            if items.isEmpty {
-              Text(isDropHere ? "松开以放入此处" : "拖拽图标到这里")
-                .font(.caption)
-                .foregroundStyle(isDropHere ? Color.primary : Color.secondary)
-                .padding(.horizontal, 8)
-            } else {
-              ForEach(items, id: \.key) { item in
-                if store.dropTargetBucket == bucket && store.dropTargetKey == item.key {
-                  insertionMarker
+              if items.isEmpty {
+                Text(isDropHere ? "松开以放入此处" : "拖拽图标到这里")
+                  .font(.caption)
+                  .foregroundStyle(isDropHere ? Color.primary : Color.secondary)
+                  .padding(.horizontal, 8)
+              } else {
+                ForEach(items, id: \.key) { item in
+                  if store.dropTargetBucket == bucket && store.dropTargetKey == item.key {
+                    insertionMarker
+                  }
+                  iconChip(item: item, bucket: bucket)
                 }
-                iconChip(item: item, bucket: bucket)
+              }
+
+              if store.dropTargetBucket == bucket && store.dropTargetKey == nil {
+                insertionMarker
+              }
+
+              if showSystemAnchor {
+                systemTrailingAnchor(showPinnedBadge: bucket != .alwaysVisible && !store.layout.alwaysVisible.isEmpty)
               }
             }
-
-            if store.dropTargetBucket == bucket && store.dropTargetKey == nil {
-              insertionMarker
-            }
-
-            if showSystemAnchor {
-              systemTrailingAnchor
-            }
+            .padding(.horizontal, 10)
+            .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .trailing)
           }
-          .padding(.horizontal, 10)
-          .frame(minWidth: 520, minHeight: 46, alignment: .trailing)
         }
       }
       .frame(height: 48)
+      .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
       .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
       .onDrop(
         of: [.plainText],
@@ -350,19 +354,17 @@ struct MenuBarLayoutView: View {
       .padding(.horizontal, 1)
   }
 
-  private var systemTrailingAnchor: some View {
+  private func systemTrailingAnchor(showPinnedBadge: Bool) -> some View {
     HStack(spacing: 6) {
       Rectangle()
         .fill(Color.primary.opacity(0.18))
         .frame(width: 1, height: 22)
-        .padding(.horizontal, 4)
-      if !store.layout.alwaysVisible.isEmpty {
+        .padding(.horizontal, 3)
+      if showPinnedBadge {
         Image(systemName: "pin.fill")
           .font(.system(size: 10.5))
-          .help("常驻区图标固定在此位置右侧")
+          .help("常驻区图标紧接在此位置右侧")
       }
-      Image(systemName: store.appearance.menuBarIcon.symbolName(isOpen: false, isActive: false))
-        .font(.system(size: 12))
       Image(systemName: "switch.2")
         .font(.system(size: 11.5))
       Text("9:41")
@@ -371,47 +373,79 @@ struct MenuBarLayoutView: View {
     .foregroundStyle(Color.primary.opacity(0.42))
     .padding(.leading, 2)
     .padding(.trailing, 4)
-    .help("顶部菜单栏右侧锚点示意（常驻区 → FoldBar → 系统图标）")
+    .help("系统固定右侧锚点（控制中心 · 时钟）")
   }
 
   private func iconChip(item: ItemDescriptor, bucket: IconBucket) -> some View {
     let entry = store.entries.first { $0.bundle == item.bundle }
+    let isSys = item.isSystem || SystemItemInfo.isSystemOrOwn(bundle: item.bundle)
     let running = store.isRunning(bundle: item.bundle)
     let query = store.settingsSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
     let hasQuery = !query.isEmpty
     let isMatch = hasQuery && IconFilter.matches(name: item.displayName, bundle: item.bundle, query: query)
     let hovered = store.hoveredRowID == "chip-\(item.key)"
     let isDragging = store.draggingItemKey == item.key
-    let liveImg = store.liveIcon(for: entry ?? Extra(
-      bundle: item.bundle, pid: -1, index: 0, name: item.name, title: item.subLabel,
-      itemKey: item.key, subLabel: item.subLabel
-    ))
+    let liveImg: NSImage? = isSys
+      ? nil
+      : store.liveIcon(
+        for: entry
+          ?? Extra(
+            bundle: item.bundle, pid: -1, index: 0, name: item.name, title: item.subLabel,
+            itemKey: item.key, subLabel: item.subLabel))
+    let fallbackAppIcon: NSImage? = isSys ? nil : store.appIcon(for: item.bundle)
     let itemsInBucket = store.stripItems(for: bucket)
     let pos = itemsInBucket.firstIndex(where: { $0.key == item.key }) ?? 0
 
-    return HStack(spacing: 4) {
-      if let liveImg {
-        Image(nsImage: liveImg)
-          .interpolation(.high)
-          .resizable()
-          .scaledToFit()
-          .frame(maxWidth: 30, maxHeight: 20)
-          .frame(height: 20)
-      } else {
-        AppImage(pid: entry?.pid ?? -1, size: 22)
+    let sysSymbol: String = {
+      if item.bundle == Layout.own {
+        return store.appearance.menuBarIcon.symbolName(isOpen: false, isActive: false)
       }
-      if !item.subLabel.isEmpty {
-        Text(String(item.subLabel.prefix(7)))
+      return item.symbolName ?? "macwindow"
+    }()
+
+    return HStack(spacing: 4) {
+      if isSys {
+        Image(systemName: sysSymbol)
+          .font(.system(size: 13.5, weight: .medium))
+          .foregroundStyle(item.bundle == Layout.own ? Color.accentColor : Color.primary)
+        Text(item.name)
           .font(.system(size: 10, weight: .medium))
           .lineLimit(1)
+      } else {
+        if let liveImg {
+          Image(nsImage: liveImg)
+            .interpolation(.high)
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: 30, maxHeight: 20)
+            .frame(height: 20)
+        } else if let fallbackAppIcon {
+          Image(nsImage: fallbackAppIcon)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 22, height: 22)
+        } else {
+          Image(systemName: "app.dashed")
+            .resizable()
+            .scaledToFit()
+            .frame(width: 20, height: 20)
+            .foregroundStyle(.secondary)
+        }
+        if !item.subLabel.isEmpty {
+          Text(String(item.subLabel.prefix(7)))
+            .font(.system(size: 10, weight: .medium))
+            .lineLimit(1)
+        }
       }
     }
-    .padding(.horizontal, 6)
+    .padding(.horizontal, isSys ? 7 : 6)
     .frame(height: 34)
     .background(
       isMatch
         ? Color.accentColor.opacity(0.28)
-        : (hovered ? Color.primary.opacity(0.16) : Color.primary.opacity(0.08)),
+        : (isSys
+          ? Color.primary.opacity(hovered ? 0.16 : 0.06)
+          : Color.primary.opacity(hovered ? 0.16 : 0.09)),
       in: RoundedRectangle(cornerRadius: 8, style: .continuous)
     )
     .overlay(
@@ -419,7 +453,9 @@ struct MenuBarLayoutView: View {
         .strokeBorder(
           isMatch
             ? Color.accentColor
-            : (hovered ? Color.primary.opacity(0.26) : Color.primary.opacity(0.1)),
+            : (hovered
+              ? Color.primary.opacity(0.28)
+              : (isSys ? Color.primary.opacity(0.14) : Color.primary.opacity(0.1))),
           style: running
             ? StrokeStyle(lineWidth: isMatch ? 1.5 : 0.75)
             : StrokeStyle(lineWidth: 0.9, dash: [3, 2])
@@ -435,9 +471,11 @@ struct MenuBarLayoutView: View {
       }
     }
     .help(
-      running
-        ? "\(item.displayName)\n\(item.bundle)\n拖拽排序/换页 · 右键快捷移至"
-        : "\(item.displayName)（离线）\n\(item.bundle)\n拖拽排序/换页 · 右键快捷移至"
+      isSys
+        ? "\(item.name)（系统/常驻图标）\n可在「常驻区」内左右拖拽调整位置"
+        : (running
+          ? "\(item.displayName)\n\(item.bundle)\n拖拽排序/换页 · 右键快捷移至"
+          : "\(item.displayName)（离线）\n\(item.bundle)\n拖拽排序/换页 · 右键快捷移至")
     )
     .onDrag {
       store.beginDrag(item.key)
@@ -463,37 +501,39 @@ struct MenuBarLayoutView: View {
           Label("向右移", systemImage: "arrow.right")
         }
         .disabled(pos >= itemsInBucket.count - 1)
-        Divider()
       }
-      Button {
-        store.assign(item.bundle, to: .alwaysVisible)
-      } label: {
-        if bucket == .alwaysVisible {
-          Label("常驻区（右侧）", systemImage: "checkmark")
-        } else {
-          Text("移至常驻区（右侧）")
-        }
-      }
-      Divider()
-      ForEach(Array(store.layout.pages.enumerated()), id: \.element.id) { idx, page in
+      if !isSys {
+        if bucket != .alwaysHidden { Divider() }
         Button {
-          store.assign(item.bundle, to: .page(idx))
+          store.assign(item.bundle, to: .alwaysVisible)
         } label: {
-          if bucket == .page(idx) {
-            Label(page.name, systemImage: "checkmark")
+          if bucket == .alwaysVisible {
+            Label("常驻区（右侧）", systemImage: "checkmark")
           } else {
-            Text("移至 \(page.name)")
+            Text("移至常驻区（右侧）")
           }
         }
-      }
-      Divider()
-      Button {
-        store.assign(item.bundle, to: .alwaysHidden)
-      } label: {
-        if bucket == .alwaysHidden {
-          Label("始终隐藏区", systemImage: "checkmark")
-        } else {
-          Text("移至始终隐藏区")
+        Divider()
+        ForEach(Array(store.layout.pages.enumerated()), id: \.element.id) { idx, page in
+          Button {
+            store.assign(item.bundle, to: .page(idx))
+          } label: {
+            if bucket == .page(idx) {
+              Label(page.name, systemImage: "checkmark")
+            } else {
+              Text("移至 \(page.name)")
+            }
+          }
+        }
+        Divider()
+        Button {
+          store.assign(item.bundle, to: .alwaysHidden)
+        } label: {
+          if bucket == .alwaysHidden {
+            Label("始终隐藏区", systemImage: "checkmark")
+          } else {
+            Text("移至始终隐藏区")
+          }
         }
       }
     }
@@ -507,18 +547,28 @@ private struct StripDropDelegate: DropDelegate {
 
   func validateDrop(info: DropInfo) -> Bool {
     MainActor.assumeIsolated {
-      store.draggingItemKey != nil
+      guard let draggedKey = store.draggingItemKey else { return false }
+      if SystemItemInfo.isSystemOrOwn(key: draggedKey) && bucket != .alwaysVisible {
+        return false
+      }
+      return true
     }
   }
 
   func dropEntered(info: DropInfo) {
     MainActor.assumeIsolated {
+      guard let draggedKey = store.draggingItemKey else { return }
+      if SystemItemInfo.isSystemOrOwn(key: draggedKey) && bucket != .alwaysVisible { return }
       store.updateDropTarget(bucket: bucket, beforeKey: beforeKey)
     }
   }
 
   func dropUpdated(info: DropInfo) -> DropProposal? {
     MainActor.assumeIsolated {
+      guard let draggedKey = store.draggingItemKey else { return DropProposal(operation: .cancel) }
+      if SystemItemInfo.isSystemOrOwn(key: draggedKey) && bucket != .alwaysVisible {
+        return DropProposal(operation: .forbidden)
+      }
       store.updateDropTarget(bucket: bucket, beforeKey: beforeKey)
       return DropProposal(operation: .move)
     }

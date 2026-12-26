@@ -16,8 +16,11 @@ import SwiftUI
   private var scanningFocus = false
   private var recaptureInProgress = false
   private let scanner = OperationQueue()
+  private var appIconCache: [String: NSImage] = [:]
+  private var appNameCache: [String: String] = [:]
 
   @Published var entries: [Extra] = []
+  @Published var systemEntries: [Extra] = []
   @Published var layout: Layout
   @Published var trusted = MenuAccess.trusted()
   @Published var screenCaptureGranted = ScreenCaptureAccess.granted()
@@ -55,6 +58,7 @@ import SwiftUI
   var focusChanged: () -> Void = {}
   var swapStateChanged: () -> Void = {}
   var openSettingsWindow: (SettingsSection) -> Void = { _ in }
+  var ownStatusItemFrame: () -> CGRect? = { nil }
 
   var isSwapMode: Bool { appearance.panelStyle == .swap }
   var swapped: Bool { activePageIndex > 0 }
@@ -99,6 +103,61 @@ import SwiftUI
     settingsSection = section
     close()
     openSettingsWindow(section)
+  }
+
+  func appIcon(for bundle: String) -> NSImage? {
+    if let cached = appIconCache[bundle] {
+      return cached
+    }
+    var resolved: NSImage?
+    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+      let path = url.path
+      if let range = path.range(of: ".app/Contents/") {
+        let parentPath = String(path[..<range.lowerBound]) + ".app"
+        resolved = NSWorkspace.shared.icon(forFile: parentPath)
+      } else {
+        resolved = NSWorkspace.shared.icon(forFile: path)
+      }
+    }
+    if resolved == nil {
+      resolved = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.icon
+    }
+    if let resolved {
+      appIconCache[bundle] = resolved
+    }
+    return resolved
+  }
+
+  func appDisplayName(for bundle: String) -> String {
+    if let live = entries.first(where: { $0.bundle == bundle })?.name, !live.isEmpty {
+      return live
+    }
+    if let sys = systemEntries.first(where: { $0.bundle == bundle })?.name, !sys.isEmpty {
+      return sys
+    }
+    if let cached = appNameCache[bundle] {
+      return cached
+    }
+    var resolved: String?
+    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+      let path = url.path
+      let displayURL: URL
+      if let range = path.range(of: ".app/Contents/") {
+        displayURL = URL(fileURLWithPath: String(path[..<range.lowerBound]) + ".app")
+      } else {
+        displayURL = url
+      }
+      var name = FileManager.default.displayName(atPath: displayURL.path)
+      if name.hasSuffix(".app") { name.removeLast(4) }
+      if !name.isEmpty { resolved = name }
+    }
+    if resolved == nil {
+      resolved = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?
+        .localizedName
+    }
+    let finalName = resolved ?? bundle
+    appNameCache[bundle] = finalName
+    return finalName
   }
 
   func itemCount(for bundle: String) -> Int {
@@ -243,12 +302,19 @@ import SwiftUI
     }
     let group = DispatchGroup()
     let batch = Batch()
+    let sysBatch = Batch()
+    let ownFrame = ownStatusItemFrame()
     for (id, pid, name) in work {
       group.enter()
       scanner.addOperation {
         defer { group.leave() }
         batch.add(MenuAccess.scan(id, pid, name))
       }
+    }
+    group.enter()
+    scanner.addOperation {
+      defer { group.leave() }
+      sysBatch.add(MenuAccess.scanSystemItems(ownFrame: ownFrame))
     }
     group.notify(queue: .main) { [weak self] in
       guard let self else { return }
@@ -266,7 +332,11 @@ import SwiftUI
         if $0.bundle == $1.bundle { return ($0.pid, $0.index) < ($1.pid, $1.index) }
         return $0.name.localizedStandardCompare($1.name) == .orderedAscending
       }
+      let sysResult = sysBatch.results().sorted {
+        ($0.frame?.midX ?? 0) < ($1.frame?.midX ?? 0)
+      }
       if self.entries != result { self.entries = result }
+      if self.systemEntries != sysResult { self.systemEntries = sysResult }
       if !self.recaptureInProgress && !self.reordering {
         self.updateVisibility()
         self.captureVisibleIconsIfNeeded(from: self.entries)
@@ -342,16 +412,18 @@ import SwiftUI
     }
   }
 
-  private func scanEntriesNow() async -> [Extra] {
+  private func scanEntriesAndSystemNow() async -> (thirdParty: [Extra], system: [Extra]) {
     let work = apps.compactMap { app -> (String, pid_t, String)? in
       guard let id = app.bundleIdentifier, Layout.eligible(id), !app.isTerminated else {
         return nil
       }
       return (id, app.processIdentifier, app.localizedName ?? id)
     }
+    let ownFrame = ownStatusItemFrame()
     return await withCheckedContinuation { continuation in
       let group = DispatchGroup()
       let batch = Batch()
+      let sysBatch = Batch()
       for (id, pid, name) in work {
         group.enter()
         scanner.addOperation {
@@ -359,14 +431,26 @@ import SwiftUI
           batch.add(MenuAccess.scan(id, pid, name))
         }
       }
+      group.enter()
+      scanner.addOperation {
+        defer { group.leave() }
+        sysBatch.add(MenuAccess.scanSystemItems(ownFrame: ownFrame))
+      }
       group.notify(queue: .main) {
         let sorted = batch.results().sorted {
           if $0.bundle == $1.bundle { return ($0.pid, $0.index) < ($1.pid, $1.index) }
           return $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
-        continuation.resume(returning: sorted)
+        let sysSorted = sysBatch.results().sorted {
+          ($0.frame?.midX ?? 0) < ($1.frame?.midX ?? 0)
+        }
+        continuation.resume(returning: (sorted, sysSorted))
       }
     }
+  }
+
+  private func scanEntriesNow() async -> [Extra] {
+    await scanEntriesAndSystemNow().thirdParty
   }
 
   // MARK: - Bucket & Page Management
@@ -413,7 +497,7 @@ import SwiftUI
   }
 
   var liveDescriptors: [ItemDescriptor] {
-    entries.map(\.descriptor)
+    entries.map(\.descriptor) + systemEntries.map(\.descriptor)
   }
 
   func subItems(for bundle: String) -> [Extra] {
@@ -431,13 +515,15 @@ import SwiftUI
         return live
       }
       let bundle = ItemKey.bundle(from: key)
-      let appName = entries.first { $0.bundle == bundle }?.name ?? bundle
+      let appName = appDisplayName(for: bundle)
       return ItemDescriptor(
         key: key,
         bundle: bundle,
         name: appName,
         subLabel: ItemKey.fallbackSubLabel(from: key),
-        frame: nil
+        frame: nil,
+        isSystem: SystemItemInfo.isSystemOrOwn(bundle: bundle),
+        symbolName: nil
       )
     }
   }
@@ -452,7 +538,7 @@ import SwiftUI
     if bucket == .page(0) {
       let existingKeys = Set(list.map(\.key))
       let explicit = layout.allExplicitIDs()
-      for desc in liveDescriptors
+      for desc in entries.map(\.descriptor)
       where !explicit.contains(desc.bundle) && !existingKeys.contains(desc.key) {
         list.append(desc)
       }
@@ -461,7 +547,10 @@ import SwiftUI
   }
 
   func isRunning(bundle: String) -> Bool {
-    entries.contains { $0.bundle == bundle }
+    if SystemItemInfo.isSystemOrOwn(bundle: bundle) {
+      return true
+    }
+    return apps.contains { $0.bundleIdentifier == bundle && !$0.isTerminated }
   }
 
   func beginDrag(_ itemKey: String) {
@@ -805,10 +894,12 @@ import SwiftUI
       }
 
       let safeX = MenuBarReorderer.safeMinX()
-      let initialFresh = await self.scanEntriesNow()
-      if !initialFresh.isEmpty { self.entries = initialFresh }
+      let initialScan = await self.scanEntriesAndSystemNow()
+      if !initialScan.thirdParty.isEmpty { self.entries = initialScan.thirdParty }
+      if !initialScan.system.isEmpty { self.systemEntries = initialScan.system }
+      let initialAll = initialScan.thirdParty + initialScan.system
       let desired = self.layout.desiredItemOrder(
-        forPage: pageIndex, liveItems: initialFresh.map(\.descriptor))
+        forPage: pageIndex, liveItems: initialAll.map(\.descriptor))
       let maxSteps = max(6, desired.count * 2)
       var movesDone = 0
       var stuck = false
@@ -816,11 +907,13 @@ import SwiftUI
       var lastKey: String?
 
       for step in 0..<maxSteps {
-        let fresh = step == 0 ? initialFresh : await self.scanEntriesNow()
-        if !fresh.isEmpty { self.entries = fresh }
+        let currentScan = step == 0 ? initialScan : await self.scanEntriesAndSystemNow()
+        if !currentScan.thirdParty.isEmpty { self.entries = currentScan.thirdParty }
+        if !currentScan.system.isEmpty { self.systemEntries = currentScan.system }
+        let allEntries = currentScan.thirdParty + currentScan.system
         let liveDesired = self.layout.desiredItemOrder(
-          forPage: pageIndex, liveItems: fresh.map(\.descriptor))
-        let visible = fresh.compactMap { entry -> VisibleBarItem? in
+          forPage: pageIndex, liveItems: allEntries.map(\.descriptor))
+        let visible = allEntries.compactMap { entry -> VisibleBarItem? in
           guard let frame = entry.frame else { return nil }
           return VisibleBarItem(key: entry.itemKey, bundle: entry.bundle, frame: frame)
         }
