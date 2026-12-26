@@ -866,6 +866,26 @@ import Foundation
         && abs(Double(lightExtracted[5]) + (1.0 - la) * 235.0 - 35.0) <= 1.0
         && abs(Double(lightExtracted[6]) + (1.0 - la) * 240.0 - 40.0) <= 1.0)
 
+    // Pixel stability helpers
+    let base10 = [UInt8](repeating: 100, count: 10 * 4)
+    var noise10 = base10
+    noise10[0] = 103
+    noise10[5] = 97
+    check(MenuBarMatting.changedPixelCount(first: base10, second: base10, pixelCount: 10) == 0)
+    check(MenuBarMatting.imagesAreStable(first: base10, second: base10, pixelCount: 10))
+    check(MenuBarMatting.changedPixelCount(first: base10, second: noise10, pixelCount: 10) == 0)
+    check(MenuBarMatting.imagesAreStable(first: base10, second: noise10, pixelCount: 10))
+    var diff1 = base10
+    diff1[0] = 140
+    check(MenuBarMatting.changedPixelCount(first: base10, second: diff1, pixelCount: 10) == 1)
+    check(MenuBarMatting.imagesAreStable(first: base10, second: diff1, pixelCount: 10))
+    var diff8 = base10
+    for px in 0..<8 {
+      diff8[px * 4] = 140
+    }
+    check(MenuBarMatting.changedPixelCount(first: base10, second: diff8, pixelCount: 10) == 8)
+    check(!MenuBarMatting.imagesAreStable(first: base10, second: diff8, pixelCount: 10))
+
     print(
       "\(n) checks passed. MenuBarClientCore configuration only (no activation): \(FBVisibility.checkConfiguration())"
     )

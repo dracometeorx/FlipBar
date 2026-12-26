@@ -166,10 +166,41 @@ import SwiftUI
   }
 
   private func stationaryRightBoundary(toPage nextPage: Int) -> CGFloat? {
-    store.layout.changingRightEdgeX(
+    let baseItems = store.liveDescriptors
+    let stationaryKeys = store.layout.trailingStationaryPinnedKeys(
       fromPage: store.activePageIndex,
       toPage: nextPage,
-      liveItems: store.liveDescriptors
+      liveItems: baseItems
+    )
+    guard !stationaryKeys.isEmpty else { return nil }
+
+    var relevantBundles = Set(stationaryKeys.map { ItemKey.bundle(from: $0) })
+    let oldIdx =
+      store.layout.pages.indices.contains(store.activePageIndex) ? store.activePageIndex : 0
+    let newIdx = store.layout.pages.indices.contains(nextPage) ? nextPage : 0
+    relevantBundles.formUnion(store.layout.pages[oldIdx].apps)
+    relevantBundles.formUnion(store.layout.pages[newIdx].apps)
+
+    let freshFrames = MenuAccess.liveFramesByItemKey(
+      forBundles: relevantBundles,
+      ownFrame: ownStatusItemQuartzFrame()
+    )
+    let freshItems: [ItemDescriptor] = baseItems.map { item in
+      guard relevantBundles.contains(item.bundle) else { return item }
+      return ItemDescriptor(
+        key: item.key,
+        bundle: item.bundle,
+        name: item.name,
+        subLabel: item.subLabel,
+        frame: freshFrames[item.key],
+        isSystem: item.isSystem,
+        symbolName: item.symbolName
+      )
+    }
+    return store.layout.changingRightEdgeX(
+      fromPage: store.activePageIndex,
+      toPage: nextPage,
+      liveItems: freshItems
     )
   }
 

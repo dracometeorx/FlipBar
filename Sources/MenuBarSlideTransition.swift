@@ -79,8 +79,10 @@ private actor FilterCache {
       guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
         return nil
       }
-      let scWin = content.windows.first(where: { $0.windowID == overlayWindowID })
-      return SCContentFilter(display: display, excludingWindows: scWin.map { [$0] } ?? [])
+      guard let scWin = content.windows.first(where: { $0.windowID == overlayWindowID }) else {
+        return nil
+      }
+      return SCContentFilter(display: display, excludingWindows: [scWin])
     } catch {
       return nil
     }
@@ -129,6 +131,7 @@ private actor FilterCache {
     panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 2)
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
     panel.alphaValue = 0
+    panel.animationBehavior = .none
     panel.contentView = stageView
 
     screenObserver = NotificationCenter.default.addObserver(
@@ -222,6 +225,7 @@ private actor FilterCache {
         return
       }
 
+      let oldRendered = Self.renderRGBA(cgOld, preferredSpace: cgOld.colorSpace)
       let oldIcons = cgBg.flatMap { Self.extractTransparentIcons(composite: cgOld, background: $0) }
       let useTransparentMatting = (oldIcons != nil && cgBg != nil)
 
@@ -293,14 +297,23 @@ private actor FilterCache {
           guard let self else { return }
           self.captureTask = Task { @MainActor [weak self] in
             guard let self, gen == self.generation else { return }
-            let overlayFilter = await filterTask.value
+            let resolvedFilter: SCContentFilter?
+            if let existing = await filterTask.value {
+              resolvedFilter = existing
+            } else {
+              resolvedFilter = await cache.filterExcludingOverlay(
+                for: displayID, overlayWindowID: overlayWID)
+            }
             guard gen == self.generation else { return }
             let cgNew: CGImage?
-            if let overlayFilter {
-              cgNew = await Self.captureStrip(
-                filter: overlayFilter,
+            if let resolvedFilter {
+              cgNew = await Self.captureSettledNewStrip(
+                filter: resolvedFilter,
                 sourceRect: sourceRect,
-                scale: scale
+                scale: scale,
+                oldBytes: oldRendered?.bytes,
+                pixelCount: cgOld.width * cgOld.height,
+                preferredSpace: oldRendered?.space
               )
             } else {
               cgNew = nil
@@ -328,10 +341,10 @@ private actor FilterCache {
                 return
               }
 
-              // Ensure old icons have mostly faded out before new icons emerge.
+              // Ensure old icons have cleanly faded out before new icons emerge.
               let elapsed = CFAbsoluteTimeGetCurrent() - fadeOutStartTime
-              if elapsed < 0.10 {
-                let remainingNs = UInt64((0.10 - elapsed) * 1_000_000_000.0)
+              if elapsed < 0.17 {
+                let remainingNs = UInt64((0.17 - elapsed) * 1_000_000_000.0)
                 try? await Task.sleep(nanoseconds: remainingNs)
                 guard gen == self.generation else { return }
               }
@@ -345,7 +358,7 @@ private actor FilterCache {
               CATransaction.commit()
 
               CATransaction.begin()
-              CATransaction.setAnimationDuration(0.18)
+              CATransaction.setAnimationDuration(0.20)
               CATransaction.setAnimationTimingFunction(
                 CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0))
               CATransaction.setCompletionBlock { [weak self] in
@@ -419,7 +432,7 @@ private actor FilterCache {
 
       // Step C: trigger real assertion swap behind the overlay.
       let changed = performSwap {
-        beginReveal(70_000_000)
+        beginReveal(90_000_000)
       }
       if !changed {
         filterTask.cancel()
@@ -439,7 +452,7 @@ private actor FilterCache {
         CATransaction.commit()
 
         CATransaction.begin()
-        CATransaction.setAnimationDuration(0.14)
+        CATransaction.setAnimationDuration(0.20)
         CATransaction.setAnimationTimingFunction(
           CAMediaTimingFunction(controlPoints: 0.4, 0.0, 0.2, 1.0))
         let oldPos = CABasicAnimation(keyPath: "position.y")
@@ -459,7 +472,7 @@ private actor FilterCache {
         }
       }
       self.safetyWork = safety
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.34, execute: safety)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: safety)
     }
   }
 
@@ -530,6 +543,89 @@ private actor FilterCache {
     }
   }
 
+  private nonisolated static func captureSettledNewStrip(
+    filter: SCContentFilter,
+    sourceRect: CGRect,
+    scale: CGFloat,
+    oldBytes: [UInt8]?,
+    pixelCount: Int,
+    preferredSpace: CGColorSpace?
+  ) async -> CGImage? {
+    let maxCaptures = 8
+    var prevImg: CGImage?
+    var prevBytes: [UInt8]?
+    for attempt in 0..<maxCaptures {
+      if Task.isCancelled { return nil }
+      guard let img = await captureStrip(filter: filter, sourceRect: sourceRect, scale: scale)
+      else {
+        return prevImg
+      }
+      let bytes = renderRGBA(img, preferredSpace: preferredSpace)?.bytes
+      if let prevBytes, let bytes, img.width * img.height == pixelCount {
+        let stable = MenuBarMatting.imagesAreStable(
+          first: prevBytes, second: bytes, pixelCount: pixelCount)
+        let changedFromOld: Bool
+        if let oldBytes {
+          changedFromOld = !MenuBarMatting.imagesAreStable(
+            first: oldBytes, second: bytes, pixelCount: pixelCount)
+        } else {
+          changedFromOld = true
+        }
+        if stable && changedFromOld {
+          return img
+        }
+      }
+      prevImg = img
+      prevBytes = bytes
+      if attempt + 1 < maxCaptures {
+        try? await Task.sleep(nanoseconds: 15_000_000)
+      }
+    }
+    return prevImg
+  }
+
+  private nonisolated static func renderRGBA(
+    _ image: CGImage,
+    preferredSpace: CGColorSpace?
+  ) -> (bytes: [UInt8], space: CGColorSpace)? {
+    let width = image.width
+    let height = image.height
+    guard width > 0, height > 0 else { return nil }
+    let bytesPerRow = width * 4
+    let byteCount = bytesPerRow * height
+    let bitmapInfo =
+      CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    let fallbackSpace =
+      CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    var candidates: [CGColorSpace] = []
+    if let preferredSpace { candidates.append(preferredSpace) }
+    if let cs = image.colorSpace, cs !== preferredSpace { candidates.append(cs) }
+    candidates.append(fallbackSpace)
+
+    for space in candidates {
+      var bytes = [UInt8](repeating: 0, count: byteCount)
+      let ok = bytes.withUnsafeMutableBytes { ptr -> Bool in
+        guard
+          let ctx = CGContext(
+            data: ptr.baseAddress,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: space,
+            bitmapInfo: bitmapInfo
+          )
+        else { return false }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return true
+      }
+      if ok {
+        return (bytes, space)
+      }
+    }
+    return nil
+  }
+
   private nonisolated static func extractTransparentIcons(
     composite: CGImage,
     background: CGImage
@@ -541,70 +637,23 @@ private actor FilterCache {
     }
     let pixelCount = width * height
     let bytesPerRow = width * 4
-    let byteCount = bytesPerRow * height
     let bitmapInfo =
       CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
 
-    var compBytes = [UInt8](repeating: 0, count: byteCount)
-    var bgBytes = [UInt8](repeating: 0, count: byteCount)
-
-    let fallbackSpace =
-      CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    let candidateSpaces: [CGColorSpace] = {
-      if let cs = composite.colorSpace {
-        return [cs, fallbackSpace]
-      }
-      return [fallbackSpace]
-    }()
-
-    var chosenSpace: CGColorSpace?
-    for space in candidateSpaces {
-      let compOK = compBytes.withUnsafeMutableBytes { ptr -> Bool in
-        guard
-          let ctx = CGContext(
-            data: ptr.baseAddress,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: space,
-            bitmapInfo: bitmapInfo
-          )
-        else { return false }
-        ctx.draw(composite, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return true
-      }
-      let bgOK = bgBytes.withUnsafeMutableBytes { ptr -> Bool in
-        guard
-          let ctx = CGContext(
-            data: ptr.baseAddress,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: space,
-            bitmapInfo: bitmapInfo
-          )
-        else { return false }
-        ctx.draw(background, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return true
-      }
-      if compOK && bgOK {
-        chosenSpace = space
-        break
-      }
+    guard let compRendered = renderRGBA(composite, preferredSpace: composite.colorSpace),
+      let bgRendered = renderRGBA(background, preferredSpace: compRendered.space)
+    else {
+      return nil
     }
-
-    guard let colorSpace = chosenSpace else { return nil }
     guard
       MenuBarMatting.backgroundMatchesComposite(
-        composite: compBytes, background: bgBytes, pixelCount: pixelCount)
+        composite: compRendered.bytes, background: bgRendered.bytes, pixelCount: pixelCount)
     else {
       return nil
     }
 
     let outBytes = MenuBarMatting.extractPremultipliedForeground(
-      composite: compBytes, background: bgBytes, pixelCount: pixelCount)
+      composite: compRendered.bytes, background: bgRendered.bytes, pixelCount: pixelCount)
     guard let provider = CGDataProvider(data: Data(outBytes) as CFData) else {
       return nil
     }
@@ -614,7 +663,7 @@ private actor FilterCache {
       bitsPerComponent: 8,
       bitsPerPixel: 32,
       bytesPerRow: bytesPerRow,
-      space: colorSpace,
+      space: compRendered.space,
       bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
       provider: provider,
       decode: nil,

@@ -352,4 +352,42 @@ enum MenuAccess {
     }
     return false
   }
+
+  static func liveFramesByItemKey(
+    forBundles bundles: Set<String>,
+    ownFrame: CGRect?
+  ) -> [String: CGRect] {
+    guard !bundles.isEmpty, trusted() else { return [:] }
+    var result: [String: CGRect] = [:]
+    let ownID = Layout.own
+    if bundles.contains(ownID), let ownFrame, ownFrame.width >= 6, ownFrame.height >= 6 {
+      result[ownID] = ownFrame
+    }
+    let systemBundles: Set<String> = [
+      "com.apple.MenuBarAgent",
+      "com.apple.controlcenter",
+      "com.apple.TextInputMenuAgent",
+    ]
+    if !bundles.isDisjoint(with: systemBundles) {
+      for item in scanSystemItems(ownFrame: ownFrame)
+      where bundles.contains(item.bundle) {
+        if let f = item.frame, f.width >= 6 {
+          result[item.itemKey] = f
+        }
+      }
+    }
+    for app in NSWorkspace.shared.runningApplications {
+      guard let id = app.bundleIdentifier,
+        bundles.contains(id),
+        !app.isTerminated,
+        !SystemItemInfo.isSystemOrOwn(bundle: id)
+      else { continue }
+      for item in scan(id, app.processIdentifier, app.localizedName ?? id) {
+        if let f = item.frame, f.width >= 6 {
+          result[item.itemKey] = f
+        }
+      }
+    }
+    return result
+  }
 }

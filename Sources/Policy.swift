@@ -988,11 +988,11 @@ struct Layout: Equatable {
     return !live.intersection(tucked).isEmpty
   }
 
-  func changingRightEdgeX(
+  func trailingStationaryPinnedKeys(
     fromPage oldPage: Int,
     toPage newPage: Int,
     liveItems: [ItemDescriptor]
-  ) -> CGFloat? {
+  ) -> Set<String> {
     let oldOrder = resolvedItemOrder(for: .page(oldPage), liveItems: liveItems)
     let newOrder = resolvedItemOrder(for: .page(newPage), liveItems: liveItems)
 
@@ -1003,7 +1003,19 @@ struct Layout: Equatable {
       return Set(order.suffix(from: lastNonPinned + 1))
     }
 
-    let stationaryKeys = trailingPinned(in: oldOrder).intersection(trailingPinned(in: newOrder))
+    return trailingPinned(in: oldOrder).intersection(trailingPinned(in: newOrder))
+  }
+
+  func changingRightEdgeX(
+    fromPage oldPage: Int,
+    toPage newPage: Int,
+    liveItems: [ItemDescriptor]
+  ) -> CGFloat? {
+    let stationaryKeys = trailingStationaryPinnedKeys(
+      fromPage: oldPage,
+      toPage: newPage,
+      liveItems: liveItems
+    )
     guard !stationaryKeys.isEmpty else { return nil }
 
     var frameByKey: [String: CGRect] = [:]
@@ -1402,5 +1414,41 @@ enum MenuBarMatting {
       out[o + 3] = UInt8(aByte)
     }
     return out
+  }
+
+  static func changedPixelCount(
+    first: [UInt8],
+    second: [UInt8],
+    pixelCount: Int,
+    tolerance: Int = 4
+  ) -> Int {
+    guard pixelCount > 0, first.count >= pixelCount * 4, second.count >= pixelCount * 4 else {
+      return max(0, pixelCount)
+    }
+    var changed = 0
+    for idx in 0..<pixelCount {
+      let o = idx * 4
+      let dr = abs(Int(first[o]) - Int(second[o]))
+      let dg = abs(Int(first[o + 1]) - Int(second[o + 1]))
+      let db = abs(Int(first[o + 2]) - Int(second[o + 2]))
+      if max(dr, max(dg, db)) > tolerance {
+        changed += 1
+      }
+    }
+    return changed
+  }
+
+  static func imagesAreStable(
+    first: [UInt8],
+    second: [UInt8],
+    pixelCount: Int,
+    tolerance: Int = 4
+  ) -> Bool {
+    guard pixelCount > 0, first.count >= pixelCount * 4, second.count >= pixelCount * 4 else {
+      return false
+    }
+    let maxAllowed = max(6, pixelCount / 2000)
+    return changedPixelCount(
+      first: first, second: second, pixelCount: pixelCount, tolerance: tolerance) <= maxAllowed
   }
 }
