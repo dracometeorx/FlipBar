@@ -250,7 +250,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Equatable {
   var title: String {
     switch self {
     case .general: "通用与模式"
-    case .icons: "图标管理"
+    case .icons: "菜单栏布局"
     case .appearance: "外观与菜单栏"
     case .permissions: "权限与诊断"
     }
@@ -259,7 +259,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Equatable {
   var symbolName: String {
     switch self {
     case .general: "gearshape.fill"
-    case .icons: "square.grid.2x2.fill"
+    case .icons: "menubar.rectangle"
     case .appearance: "paintbrush.fill"
     case .permissions: "checkmark.shield.fill"
     }

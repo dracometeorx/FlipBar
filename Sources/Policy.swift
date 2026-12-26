@@ -397,6 +397,115 @@ struct Layout: Equatable {
     setItemOrder(current, for: bucket)
   }
 
+  private mutating func syncAppsOrder(to itemOrder: [String], in bucket: IconBucket) {
+    var seen = Set<String>()
+    let orderedBundles = itemOrder.compactMap { key -> String? in
+      let b = ItemKey.bundle(from: key)
+      guard Self.eligible(b), seen.insert(b).inserted else { return nil }
+      return b
+    }
+    let existing = apps(in: bucket)
+    let remaining = existing.filter { !seen.contains($0) }
+    let merged = orderedBundles + remaining
+    switch bucket {
+    case .alwaysVisible:
+      alwaysVisible = merged
+    case .page(let idx):
+      guard pages.indices.contains(idx) else { return }
+      pages[idx].apps = merged
+    case .alwaysHidden:
+      alwaysHidden = merged
+    }
+  }
+
+  mutating func dropItem(
+    _ draggedKey: String,
+    into targetBucket: IconBucket,
+    before targetKey: String?,
+    liveItems: [ItemDescriptor]
+  ) {
+    let draggedBundle = ItemKey.bundle(from: draggedKey)
+    guard Self.eligible(draggedBundle) else { return }
+
+    let sourceBucket = bucket(of: draggedBundle)
+
+    // Materialize implicit Page 1 running apps whenever Page 1 is involved so slots stay stable.
+    if sourceBucket == .page(0) || targetBucket == .page(0) {
+      let explicit = allExplicitIDs()
+      var seenImplicit = Set<String>()
+      for item in liveItems
+      where Self.eligible(item.bundle) && !explicit.contains(item.bundle)
+        && seenImplicit.insert(item.bundle).inserted
+      {
+        pages[0].apps.append(item.bundle)
+      }
+    }
+
+    if sourceBucket == targetBucket {
+      if targetBucket == .alwaysHidden {
+        alwaysHidden.removeAll { $0 == draggedBundle }
+        if let targetKey {
+          let dstBundle = ItemKey.bundle(from: targetKey)
+          if dstBundle != draggedBundle, let idx = alwaysHidden.firstIndex(of: dstBundle) {
+            alwaysHidden.insert(draggedBundle, at: idx)
+          } else {
+            alwaysHidden.append(draggedBundle)
+          }
+        } else {
+          alwaysHidden.append(draggedBundle)
+        }
+        return
+      }
+
+      var order = resolvedItemOrder(for: targetBucket, liveItems: liveItems)
+      guard
+        let srcIdx = order.firstIndex(of: draggedKey)
+          ?? order.firstIndex(where: { ItemKey.bundle(from: $0) == draggedBundle })
+      else { return }
+      let movingKey = order.remove(at: srcIdx)
+      if let targetKey, targetKey != movingKey, let dstIdx = order.firstIndex(of: targetKey) {
+        order.insert(movingKey, at: dstIdx)
+      } else {
+        order.append(movingKey)
+      }
+      setItemOrder(order, for: targetBucket)
+      syncAppsOrder(to: order, in: targetBucket)
+      return
+    }
+
+    // Cross-bucket drop: macOS 27 hides/shows by Bundle ID, so sibling sub-items move together.
+    let sourceOrder = resolvedItemOrder(for: sourceBucket, liveItems: liveItems)
+    let foundMovingKeys = sourceOrder.filter { ItemKey.bundle(from: $0) == draggedBundle }
+    let movingKeys = foundMovingKeys.isEmpty ? [draggedKey] : foundMovingKeys
+
+    assign(draggedBundle, to: targetBucket)
+
+    if targetBucket == .alwaysHidden {
+      alwaysHidden.removeAll { $0 == draggedBundle }
+      if let targetKey {
+        let dstBundle = ItemKey.bundle(from: targetKey)
+        if dstBundle != draggedBundle, let idx = alwaysHidden.firstIndex(of: dstBundle) {
+          alwaysHidden.insert(draggedBundle, at: idx)
+        } else {
+          alwaysHidden.append(draggedBundle)
+        }
+      } else {
+        alwaysHidden.append(draggedBundle)
+      }
+      return
+    }
+
+    var targetOrder = resolvedItemOrder(for: targetBucket, liveItems: liveItems)
+    targetOrder.removeAll { ItemKey.bundle(from: $0) == draggedBundle }
+    if let targetKey, let dstIdx = targetOrder.firstIndex(of: targetKey) {
+      targetOrder.insert(contentsOf: movingKeys, at: dstIdx)
+    } else {
+      targetOrder.append(contentsOf: movingKeys)
+    }
+    setItemOrder(targetOrder, for: targetBucket)
+    syncAppsOrder(to: targetOrder, in: targetBucket)
+  }
+
   @discardableResult
   mutating func addPage(name: String? = nil) -> Int {
     let nextNumber = pages.count + 1

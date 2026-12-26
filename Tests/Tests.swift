@@ -260,6 +260,53 @@ import Foundation
     check(sim.map(\.key) == targetInterleaved)
     check(simSteps > 0 && simSteps <= 4)
 
+    // Layout.dropItem tests (Ice-style drag-and-drop strips)
+    var dl = Layout([])
+    dl.assign("app.a", to: .page(1))
+    dl.assign("app.b", to: .page(1))
+    dl.assign("app.c", to: .page(1))
+    let dA = ItemDescriptor(key: "app.a", bundle: "app.a", name: "A", subLabel: "", frame: nil)
+    let dB = ItemDescriptor(key: "app.b", bundle: "app.b", name: "B", subLabel: "", frame: nil)
+    let dC = ItemDescriptor(key: "app.c", bundle: "app.c", name: "C", subLabel: "", frame: nil)
+    let dU1 = ItemDescriptor(key: "app.u1", bundle: "app.u1", name: "U1", subLabel: "", frame: nil)
+    let dU2 = ItemDescriptor(key: "app.u2", bundle: "app.u2", name: "U2", subLabel: "", frame: nil)
+    let dropLive = [dA, dB, dC, dU1, dU2, statsNet, statsDisk, statsBat]
+
+    // Intra-strip reorder: move C before A -> [C, A, B]
+    dl.dropItem("app.c", into: .page(1), before: "app.a", liveItems: dropLive)
+    check(dl.resolvedItemOrder(for: .page(1), liveItems: dropLive) == ["app.c", "app.a", "app.b"])
+    // Intra-strip reorder: move C to trailing end (before: nil) -> [A, B, C]
+    dl.dropItem("app.c", into: .page(1), before: nil, liveItems: dropLive)
+    check(dl.resolvedItemOrder(for: .page(1), liveItems: dropLive) == ["app.a", "app.b", "app.c"])
+    // Intra-strip reorder on implicit Page 1 apps
+    dl.dropItem("app.u2", into: .page(0), before: "app.u1", liveItems: dropLive)
+    check(dl.pages[0].apps.prefix(2) == ["app.u2", "app.u1"])
+    // Cross-strip drop: drag U1 from Page 1 into Page 2 before B
+    dl.dropItem("app.u1", into: .page(1), before: "app.b", liveItems: dropLive)
+    check(dl.bucket(of: "app.u1") == .page(1))
+    check(
+      dl.resolvedItemOrder(for: .page(1), liveItems: dropLive) == [
+        "app.a", "app.u1", "app.b", "app.c",
+      ])
+    // Cross-strip drop of a multi-icon Stats sub-item migrates all sibling sub-items together
+    dl.dropItem(statsDisk.key, into: .page(1), before: "app.b", liveItems: dropLive)
+    check(dl.bucket(of: "eu.exelban.Stats") == .page(1))
+    check(
+      dl.resolvedItemOrder(for: .page(1), liveItems: dropLive) == [
+        "app.a", "app.u1", statsNet.key, statsDisk.key, statsBat.key, "app.b", "app.c",
+      ])
+    // Intra-strip drop of a single Stats sub-item interleaves ONLY that sub-item
+    dl.dropItem(statsNet.key, into: .page(1), before: "app.c", liveItems: dropLive)
+    check(
+      dl.resolvedItemOrder(for: .page(1), liveItems: dropLive) == [
+        "app.a", "app.u1", statsDisk.key, statsBat.key, "app.b", statsNet.key, "app.c",
+      ])
+    // Cross-strip drop into alwaysVisible & alwaysHidden
+    dl.dropItem("app.a", into: .alwaysVisible, before: nil, liveItems: dropLive)
+    check(dl.bucket(of: "app.a") == .alwaysVisible)
+    dl.dropItem("app.c", into: .alwaysHidden, before: nil, liveItems: dropLive)
+    check(dl.bucket(of: "app.c") == .alwaysHidden)
+
     // Wheel gate tests
     var wheel = WheelGate()
     check(!wheel.accept(time: 0, delta: 1, onBar: false, momentum: false))

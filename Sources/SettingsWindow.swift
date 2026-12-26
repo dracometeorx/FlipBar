@@ -7,7 +7,7 @@ import SwiftUI
   init(store: Store) {
     self.store = store
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 780, height: 540),
+      contentRect: NSRect(x: 0, y: 0, width: 820, height: 580),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered,
       defer: false
@@ -15,7 +15,7 @@ import SwiftUI
     window.title = "FoldBar 设置"
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
-    window.minSize = NSSize(width: 680, height: 480)
+    window.minSize = NSSize(width: 700, height: 500)
     window.isReleasedWhenClosed = false
     window.tabbingMode = .disallowed
     window.toolbarStyle = .unified
@@ -41,5 +41,6 @@ import SwiftUI
 
   func windowWillClose(_ notification: Notification) {
     store.hoveredRowID = nil
+    store.endDrag()
   }
 }

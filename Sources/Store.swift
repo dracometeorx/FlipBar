@@ -39,6 +39,9 @@ import SwiftUI
   @Published var reorderMessage: String?
   @Published var hoveredTileID: String?
   @Published var hoveredRowID: String?
+  @Published var draggingItemKey: String?
+  @Published var dropTargetBucket: IconBucket?
+  @Published var dropTargetKey: String?
   @Published var active = false
   @Published var activePageIndex = 0
   @Published var appearance: AppearanceConfig
@@ -444,14 +447,75 @@ import SwiftUI
     save()
   }
 
+  func stripItems(for bucket: IconBucket) -> [ItemDescriptor] {
+    var list = resolvedItems(for: bucket)
+    if bucket == .page(0) {
+      let existingKeys = Set(list.map(\.key))
+      let explicit = layout.allExplicitIDs()
+      for desc in liveDescriptors
+      where !explicit.contains(desc.bundle) && !existingKeys.contains(desc.key) {
+        list.append(desc)
+      }
+    }
+    return list
+  }
+
+  func isRunning(bundle: String) -> Bool {
+    entries.contains { $0.bundle == bundle }
+  }
+
+  func beginDrag(_ itemKey: String) {
+    draggingItemKey = itemKey
+  }
+
+  func updateDropTarget(bucket: IconBucket?, beforeKey: String?) {
+    if dropTargetBucket != bucket || dropTargetKey != beforeKey {
+      dropTargetBucket = bucket
+      dropTargetKey = beforeKey
+    }
+  }
+
+  func clearDropTarget(ifMatching bucket: IconBucket, key: String?) {
+    if dropTargetBucket == bucket && dropTargetKey == key {
+      dropTargetBucket = nil
+      dropTargetKey = nil
+    }
+  }
+
+  func endDrag() {
+    draggingItemKey = nil
+    dropTargetBucket = nil
+    dropTargetKey = nil
+  }
+
+  @discardableResult
+  func performDrop(into bucket: IconBucket, before targetKey: String?) -> Bool {
+    guard let draggedKey = draggingItemKey else { return false }
+    layout.dropItem(draggedKey, into: bucket, before: targetKey, liveItems: liveDescriptors)
+    save()
+    endDrag()
+    if !layout.hasAnyHiddenApps(running: runningIDs(), detected: Set(entries.map(\.bundle))) {
+      if enabled { setEnabled(false) }
+    } else {
+      updateVisibility()
+    }
+    appearanceChanged()
+    return true
+  }
+
   func syncOrderFromMenuBar(for bucket: IconBucket) {
-    let resolved = resolvedItems(for: bucket)
-    let visibleSorted = resolved.filter { $0.frame != nil }.sorted {
+    let items = stripItems(for: bucket)
+    let visibleSorted = items.filter { $0.frame != nil }.sorted {
       ($0.frame?.midX ?? 0) < ($1.frame?.midX ?? 0)
     }
-    let remaining = resolved.filter { $0.frame == nil }
-    let mergedKeys = (visibleSorted + remaining).map(\.key)
-    layout.setItemOrder(mergedKeys, for: bucket)
+    let remaining = items.filter { $0.frame == nil }
+    let merged = visibleSorted + remaining
+    if bucket == .page(0) {
+      for item in merged where !layout.isExplicitlyAssigned(item.bundle) {
+        layout.assign(item.bundle, to: .page(0))
+      }
+    }
+    layout.setItemOrder(merged.map(\.key), for: bucket)
     save()
     reorderMessage = "已读取当前菜单栏的从左到右顺序。"
   }
