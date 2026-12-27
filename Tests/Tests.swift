@@ -33,9 +33,16 @@ import Foundation
             && allow.contains("com.apple.foo"))
       }
     }
+    // Even when macOS 27 overflow hides AXExtrasMenuBar (detected: []), running tucked apps still enable hiding
+    check(l.hasAnyHiddenApps(running: ["one"], detected: []))
+    let overflowAllow = l.allowList(
+      running: ["one"], detected: [], enabled: true, trusted: true, conflict: false,
+      installed: true)
+    check(overflowAllow != nil && overflowAllow?.contains("one") == false)
+    check(!l.hasAnyHiddenApps(running: ["other"], detected: ["other"]))
     check(
       l.allowList(
-        running: ["one"], detected: [], enabled: true, trusted: true, conflict: false,
+        running: ["other"], detected: ["other"], enabled: true, trusted: true, conflict: false,
         installed: true) == nil)
 
     // Sticky allowlist tests (Issue 1: avoid unnecessary assertion churn when unrelated apps quit)
@@ -118,6 +125,42 @@ import Foundation
     check(ml.nextActivePageIndex(from: 1, running: runAll, detected: detAll) == 2)
     check(ml.nextActivePageIndex(from: 2, running: runAll, detected: detAll) == 0)
     check(ml.nextActivePageIndex(from: 0, running: ["p3a", "p1a"], detected: ["p3a", "p1a"]) == 2)
+    // Overflowed running Page 2/3 apps remain navigable even when detected is empty
+    check(ml.navigablePageIndices(running: ["p2a", "p1a"], detected: []) == [0, 1])
+    check(ml.nextActivePageIndex(from: 0, running: ["p2a", "p1a"], detected: []) == 1)
+    // Transient macOS 27 MenuBarAgent indicators are filtered out as anchors and stripped from snapshots
+    check(
+      SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.MenuBarAgent",
+        identifier: "menu-bar-overflow-indicator",
+        title: "Show more"))
+    check(
+      SystemItemInfo.isImmovableAnchor(
+        bundle: "com.apple.MenuBarAgent",
+        identifier: "live-activity-pill-com.apple.accessibility.AXVisualSupportAgent",
+        title: ""))
+    let pollutedSnap = LayoutSnapshot(
+      alwaysVisible: ["eu.exelban.Stats"],
+      pages: [
+        MenuPage(
+          id: "page-1", name: "第 1 页", apps: ["p1a"],
+          itemOrder: [
+            "com.apple.MenuBarAgent::id:live-activity-pill-com.apple.accessibility.AXVisualSupportAgent",
+            "com.apple.MenuBarAgent::id:menu-bar-overflow-indicator",
+            "p1a",
+            "eu.exelban.Stats",
+          ]),
+        MenuPage(id: "page-2", name: "第 2 页", apps: ["p2a"], itemOrder: ["p2a"]),
+      ],
+      alwaysHidden: [],
+      alwaysVisibleItemOrder: [
+        "com.apple.MenuBarAgent::id:menu-bar-overflow-indicator",
+        "eu.exelban.Stats",
+      ]
+    )
+    let cleanedLayout = Layout(snapshot: pollutedSnap)
+    check(cleanedLayout.alwaysVisibleItemOrder == ["eu.exelban.Stats"])
+    check(cleanedLayout.pages[0].itemOrder == ["p1a", "eu.exelban.Stats"])
     // Directional clamped paging (scroll down -> next, clamped at last; scroll up -> prev, clamped at 0)
     check(ml.navigablePageIndices(running: runAll, detected: detAll) == [0, 1, 2])
     check(ml.stepActivePageIndex(from: 0, by: -1, running: runAll, detected: detAll) == 0)

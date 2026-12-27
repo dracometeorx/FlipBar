@@ -87,6 +87,13 @@ enum SystemItemInfo {
     isSystemOrOwn(bundle: ItemKey.bundle(from: key))
   }
 
+  static func isTransientKey(_ key: String) -> Bool {
+    let lower = key.lowercased()
+    return lower.contains("menu-bar-overflow-indicator")
+      || lower.contains("overflow-indicator")
+      || lower.contains("live-activity-pill")
+  }
+
   static func isImmovableAnchor(bundle: String, identifier: String, title: String) -> Bool {
     guard bundle == "com.apple.MenuBarAgent"
       || bundle == "com.apple.controlcenter"
@@ -99,6 +106,7 @@ enum SystemItemInfo {
       "menuextra.controlcenter", "bentobox", "control center", "控制中心",
       "menuextra.clock", "clock", "时钟",
       "focus", "专注", "勿扰", "donotdisturb", "dnd",
+      "menu-bar-overflow-indicator", "overflow-indicator", "live-activity-pill",
     ]
     return anchors.contains(where: { combined.contains($0) })
   }
@@ -311,6 +319,7 @@ struct Layout: Equatable {
     {
       var seenKeys = Set<String>()
       return keys.filter { key in
+        guard !SystemItemInfo.isTransientKey(key) else { return false }
         let b = ItemKey.bundle(from: key)
         let ok = allowedBundles.contains(b) || (allowSystem && SystemItemInfo.isSystemOrOwn(bundle: b))
         return ok && seenKeys.insert(key).inserted
@@ -983,9 +992,8 @@ struct Layout: Equatable {
   }
 
   func hasAnyHiddenApps(running: Set<String>, detected: Set<String>) -> Bool {
-    let live = running.intersection(detected)
     let tucked = Set(pages.dropFirst().flatMap(\.apps)).union(alwaysHidden)
-    return !live.intersection(tucked).isEmpty
+    return !running.intersection(tucked).isEmpty
   }
 
   func trailingStationaryPinnedKeys(
@@ -1043,9 +1051,8 @@ struct Layout: Equatable {
 
   func navigablePageIndices(running: Set<String>, detected: Set<String>) -> [Int] {
     guard !pages.isEmpty else { return [] }
-    let live = running.intersection(detected)
     var indices = [0]
-    for idx in 1..<pages.count where !live.intersection(pages[idx].apps).isEmpty {
+    for idx in 1..<pages.count where !running.intersection(pages[idx].apps).isEmpty {
       indices.append(idx)
     }
     return indices
@@ -1055,12 +1062,11 @@ struct Layout: Equatable {
     from current: Int, by delta: Int, running: Set<String>, detected: Set<String>
   ) -> Int {
     guard !pages.isEmpty, delta != 0 else { return current }
-    let live = running.intersection(detected)
     let start = pages.indices.contains(current) ? current : 0
     if delta > 0 {
       if start + 1 < pages.count {
         for candidate in (start + 1)..<pages.count
-        where !live.intersection(pages[candidate].apps).isEmpty {
+        where !running.intersection(pages[candidate].apps).isEmpty {
           return candidate
         }
       }
@@ -1068,7 +1074,7 @@ struct Layout: Equatable {
     } else {
       if start > 0 {
         for candidate in stride(from: start - 1, through: 0, by: -1)
-        where candidate == 0 || !live.intersection(pages[candidate].apps).isEmpty {
+        where candidate == 0 || !running.intersection(pages[candidate].apps).isEmpty {
           return candidate
         }
       }
@@ -1078,14 +1084,13 @@ struct Layout: Equatable {
 
   func nextActivePageIndex(from current: Int, running: Set<String>, detected: Set<String>) -> Int {
     guard !pages.isEmpty else { return 0 }
-    let live = running.intersection(detected)
     let start = pages.indices.contains(current) ? current : 0
     for offset in 1...pages.count {
       let candidate = (start + offset) % pages.count
       if candidate == 0 {
         return 0
       }
-      if !live.intersection(pages[candidate].apps).isEmpty {
+      if !running.intersection(pages[candidate].apps).isEmpty {
         return candidate
       }
     }
@@ -1111,7 +1116,7 @@ struct Layout: Equatable {
     if idx == 0 {
       let otherPages = Set(pages.dropFirst().flatMap(\.apps))
       let hiddenCandidates = otherPages.union(alwaysHidden)
-      let hiddenLive = running.intersection(detected).intersection(hiddenCandidates)
+      let hiddenLive = running.intersection(hiddenCandidates)
       guard !hiddenLive.isEmpty else { return nil }
       return running.union(stickyAllowed).subtracting(hiddenCandidates).union(pinned)
         .union(essentials).sorted()

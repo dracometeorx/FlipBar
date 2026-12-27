@@ -167,7 +167,9 @@ import SwiftUI
   var apps: [NSRunningApplication] { NSWorkspace.shared.runningApplications }
   var hiddenCount: Int {
     let tucked = Set(layout.pages.dropFirst().flatMap(\.apps)).union(layout.alwaysHidden)
-    return entries.filter { tucked.contains($0.bundle) }.count
+    let detectedTucked = entries.filter { tucked.contains($0.bundle) }
+    let runningTucked = runningIDs().intersection(tucked)
+    return max(detectedTucked.count, runningTucked.count)
   }
   var canEnable: Bool {
     installed && supported && trusted && conflict == nil
