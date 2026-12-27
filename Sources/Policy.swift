@@ -1239,7 +1239,7 @@ enum FocusClassifier {
     (["gaming", "游戏"], "gamecontroller.fill"),
     (["reading", "阅读"], "book.fill"),
     (["mindfulness", "正念"], "figure.mind.and.body"),
-    (["reduce interruptions", "减少干扰"], "sparkles"),
+    (["reduce interruptions", "减少干扰"], "apple.intelligence"),
     (["do not disturb", "勿扰"], "moon.fill"),
   ]
 
@@ -1329,9 +1329,9 @@ enum FocusClassifier {
 
   static func publicFallbackSymbol(for rawSymbol: String, modeName: String) -> String {
     let lower = rawSymbol.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if lower == "_gm" || lower.contains("reduce.interruptions") { return "apple.intelligence" }
     if lower.contains("lanyardcard") { return "lanyardcard.fill" }
     if lower.contains("mindfulness") { return "figure.mind.and.body" }
-    if lower.contains("reduce.interruptions") { return "sparkles" }
     return symbolName(for: modeName)
   }
 
@@ -1391,11 +1391,20 @@ enum FocusDatabaseParser {
       for (modeID, cfg) in configs {
         let modeDict = cfg["mode"] as? [String: Any]
         let rawName = (modeDict?["name"] as? String) ?? (cfg["name"] as? String) ?? ""
-        let rawSymbol =
-          (modeDict?["symbolImageName"] as? String) ?? (cfg["symbolImageName"] as? String) ?? ""
+        let descriptorDict =
+          (modeDict?["symbolDescriptor"] as? [String: Any])
+          ?? (cfg["symbolDescriptor"] as? [String: Any])
+        let descriptorSymbol =
+          ((descriptorDict?["imageName"] as? String)
+          ?? (descriptorDict?["symbolImageName"] as? String) ?? "")
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+        let legacySymbol =
+          ((modeDict?["symbolImageName"] as? String) ?? (cfg["symbolImageName"] as? String) ?? "")
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedSymbol = descriptorSymbol.isEmpty ? legacySymbol : descriptorSymbol
         map[modeID] = ModeMeta(
           name: rawName.trimmingCharacters(in: .whitespacesAndNewlines),
-          symbol: rawSymbol.trimmingCharacters(in: .whitespacesAndNewlines),
+          symbol: resolvedSymbol,
           config: cfg
         )
       }
@@ -1442,11 +1451,21 @@ enum FocusDatabaseParser {
     } else {
       modeName = defaultModeName(forIdentifier: modeID)
     }
-    let symbolName: String
+    var symbolName: String
     if let symbol = meta?.symbol, !symbol.isEmpty {
       symbolName = symbol
     } else {
       symbolName = FocusClassifier.symbolName(for: modeName)
+    }
+    let idLower = modeID.lowercased()
+    let nameLower = modeName.lowercased()
+    if (idLower.contains("reduce-interruptions")
+      || idLower.contains("reduce_interruptions")
+      || nameLower.contains("reduce interruptions")
+      || modeName.contains("减少干扰"))
+      && (symbolName.isEmpty || symbolName == "moon.fill")
+    {
+      symbolName = "apple.intelligence"
     }
     return FocusInfo(isActive: true, modeName: modeName, symbolName: symbolName)
   }

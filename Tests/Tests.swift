@@ -1067,6 +1067,59 @@ import Foundation
     check(
       FocusClassifier.publicFallbackSymbol(for: "unknown.private.glyph", modeName: "睡眠")
         == "bed.double.fill")
+    check(
+      FocusClassifier.publicFallbackSymbol(for: "_gm", modeName: "Reduce Interruptions")
+        == "apple.intelligence")
+
+    // Reduce Interruptions stores "_gm" in symbolDescriptor.imageName with legacy moon.fill in symbolImageName
+    let riAssertionJSON = """
+    {
+      "data": [{
+        "storeAssertionRecords": [{
+          "assertionStartDateTimestamp": 400.0,
+          "assertionDetails": { "assertionDetailsModeIdentifier": "com.apple.focus.reduce-interruptions" }
+        }]
+      }]
+    }
+    """.data(using: .utf8)!
+    let riDescConfigJSON = """
+    {
+      "data": [{
+        "modeConfigurations": {
+          "com.apple.focus.reduce-interruptions": {
+            "mode": {
+              "name": "Reduce Interruptions",
+              "symbolImageName": "moon.fill",
+              "symbolDescriptor": { "imageName": "_gm" }
+            }
+          }
+        }
+      }]
+    }
+    """.data(using: .utf8)!
+    let riDesc = FocusDatabaseParser.parse(
+      assertionsData: riAssertionJSON, configurationsData: riDescConfigJSON)
+    check(riDesc.isActive && riDesc.modeName == "Reduce Interruptions" && riDesc.symbolName == "_gm")
+
+    let riLegacyConfigJSON = """
+    {
+      "data": [{
+        "modeConfigurations": {
+          "com.apple.focus.reduce-interruptions": {
+            "mode": {
+              "name": "Reduce Interruptions",
+              "symbolImageName": "moon.fill"
+            }
+          }
+        }
+      }]
+    }
+    """.data(using: .utf8)!
+    let riLegacy = FocusDatabaseParser.parse(
+      assertionsData: riAssertionJSON, configurationsData: riLegacyConfigJSON)
+    check(
+      riLegacy.isActive && riLegacy.modeName == "Reduce Interruptions"
+        && riLegacy.symbolName == "apple.intelligence")
 
     print(
       "\(n) checks passed. MenuBarClientCore configuration only (no activation): \(FBVisibility.checkConfiguration())"
