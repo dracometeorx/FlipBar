@@ -929,6 +929,97 @@ import Foundation
     check(MenuBarMatting.changedPixelCount(first: base10, second: diff8, pixelCount: 10) == 8)
     check(!MenuBarMatting.imagesAreStable(first: base10, second: diff8, pixelCount: 10))
 
+    // MenuBarMatting.applyRealBackgroundShadow tests
+    do {
+      let w = 10
+      let h = 4
+      let count = w * h
+      func makeSolid(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> [UInt8] {
+        var arr = [UInt8](repeating: 255, count: count * 4)
+        for i in 0..<count {
+          let o = i * 4
+          arr[o] = r
+          arr[o + 1] = g
+          arr[o + 2] = b
+          arr[o + 3] = 255
+        }
+        return arr
+      }
+      func setPx(_ arr: inout [UInt8], _ x: Int, _ y: Int, _ r: Int, _ g: Int, _ b: Int) {
+        let o = (y * w + x) * 4
+        arr[o] = UInt8(min(255, max(0, r)))
+        arr[o + 1] = UInt8(min(255, max(0, g)))
+        arr[o + 2] = UInt8(min(255, max(0, b)))
+        arr[o + 3] = 255
+      }
+      func px(_ arr: [UInt8], _ x: Int, _ y: Int) -> (Int, Int, Int, Int) {
+        let o = (y * w + x) * 4
+        return (Int(arr[o]), Int(arr[o + 1]), Int(arr[o + 2]), Int(arr[o + 3]))
+      }
+
+      // 1. Blank desktop no-op: realComposite == sckComposite -> equals sckBackground byte-for-byte
+      var sckBg = makeSolid(235, 235, 235)
+      var sckComp = sckBg
+      setPx(&sckComp, 4, 1, 30, 30, 30)
+      let realSame = sckComp
+      let noopOut = MenuBarMatting.applyRealBackgroundShadow(
+        sckBackground: sckBg, sckComposite: sckComp, realComposite: realSame, width: w, height: h)
+      check(noopOut == sckBg)
+
+      // 2. Upward window shadow gradient + icon glyph interpolation (x=4..5 on row y=3)
+      sckBg = makeSolid(235, 235, 235)
+      sckComp = sckBg
+      var realComp = sckBg
+      for y in 0..<h {
+        let rowDelta = y == 3 ? -30 : (y == 2 ? -10 : 0)
+        for x in 0..<w {
+          let trueDelta = y == 3 ? (rowDelta - x * 2) : rowDelta  // y=3: -30..-48 across x=0..9
+          setPx(&realComp, x, y, 235 + trueDelta, 235 + trueDelta, 235 + trueDelta)
+        }
+      }
+      // Put a dark icon at x=4..5 on row y=3 (real is darkened even further to 20)
+      setPx(&sckComp, 4, 3, 30, 30, 30)
+      setPx(&sckComp, 5, 3, 30, 30, 30)
+      setPx(&realComp, 4, 3, 20, 20, 20)
+      setPx(&realComp, 5, 3, 20, 20, 20)
+      let shadowed = MenuBarMatting.applyRealBackgroundShadow(
+        sckBackground: sckBg, sckComposite: sckComp, realComposite: realComp, width: w, height: h)
+      // Non-icon pixels retain exact real shadow
+      check(px(shadowed, 0, 3) == (205, 205, 205, 255))
+      check(px(shadowed, 9, 3) == (187, 187, 187, 255))
+      // Icon pixels interpolated smoothly between x=2 (-34) and x=7 (-44) (due to 1px dilation)
+      let p4 = px(shadowed, 4, 3)
+      let p5 = px(shadowed, 5, 3)
+      check(abs(p4.0 - (235 - 38)) <= 1 && p4.0 == p4.1 && p4.1 == p4.2 && p4.3 == 255)
+      check(abs(p5.0 - (235 - 40)) <= 1 && p5.0 == p5.1 && p5.1 == p5.2 && p5.3 == 255)
+
+      // 3. Outlier rejection: bright positive delta and high channel spread are interpolated over
+      var realOutlier = makeSolid(195, 195, 195)
+      setPx(&realOutlier, 3, 1, 255, 255, 255)  // +20 positive delta vs 235
+      setPx(&realOutlier, 6, 1, 235, 190, 190)  // spread = 45 > 24
+      let outlierOut = MenuBarMatting.applyRealBackgroundShadow(
+        sckBackground: sckBg, sckComposite: sckBg, realComposite: realOutlier, width: w, height: h)
+      check(px(outlierOut, 3, 1) == (195, 195, 195, 255))
+      check(px(outlierOut, 6, 1) == (195, 195, 195, 255))
+
+      // 4. All-icon row fallback borrows shadow delta from nearest valid row
+      var sckAllIcon = sckBg
+      var realAllIcon = makeSolid(235, 235, 235)
+      for x in 0..<w {
+        setPx(&realAllIcon, x, 0, 235, 235, 235)
+        setPx(&realAllIcon, x, 1, 235, 235, 235)
+        setPx(&realAllIcon, x, 2, 195, 195, 195)
+        setPx(&sckAllIcon, x, 3, 30, 30, 30)
+        setPx(&realAllIcon, x, 3, 20, 20, 20)
+      }
+      let fallbackRowOut = MenuBarMatting.applyRealBackgroundShadow(
+        sckBackground: sckBg, sckComposite: sckAllIcon, realComposite: realAllIcon, width: w,
+        height: h)
+      check(px(fallbackRowOut, 0, 3) == (195, 195, 195, 255))
+      check(px(fallbackRowOut, 5, 3) == (195, 195, 195, 255))
+      check(px(fallbackRowOut, 9, 3) == (195, 195, 195, 255))
+    }
+
     // FocusDatabaseParser tests
     let sampleConfigsJSON = """
     {

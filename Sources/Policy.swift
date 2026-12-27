@@ -1659,4 +1659,158 @@ enum MenuBarMatting {
     return changedPixelCount(
       first: first, second: second, pixelCount: pixelCount, tolerance: tolerance) <= maxAllowed
   }
+
+  static func applyRealBackgroundShadow(
+    sckBackground: [UInt8],
+    sckComposite: [UInt8],
+    realComposite: [UInt8],
+    width: Int,
+    height: Int,
+    iconThreshold: Int = 2,
+    maxPositiveDelta: Int = 10,
+    maxChannelSpread: Int = 24
+  ) -> [UInt8] {
+    guard width > 0, height > 0 else { return sckBackground }
+    let pixelCount = width * height
+    let byteCount = pixelCount * 4
+    guard sckBackground.count >= byteCount,
+      sckComposite.count >= byteCount,
+      realComposite.count >= byteCount
+    else {
+      return sckBackground
+    }
+
+    var out = sckBackground
+    var rowHasValid = [Bool](repeating: false, count: height)
+    var solvedR = [Int](repeating: 0, count: pixelCount)
+    var solvedG = [Int](repeating: 0, count: pixelCount)
+    var solvedB = [Int](repeating: 0, count: pixelCount)
+
+    var isIcon = [Bool](repeating: false, count: width)
+    var valid = [Bool](repeating: false, count: width)
+    var rawR = [Int](repeating: 0, count: width)
+    var rawG = [Int](repeating: 0, count: width)
+    var rawB = [Int](repeating: 0, count: width)
+    var prevValid = [Int](repeating: -1, count: width)
+    var nextValid = [Int](repeating: -1, count: width)
+
+    var anyValidRow = false
+    for y in 0..<height {
+      let rowBase = y * width
+      for x in 0..<width {
+        let o = (rowBase + x) * 4
+        let dr = abs(Int(sckComposite[o]) - Int(sckBackground[o]))
+        let dg = abs(Int(sckComposite[o + 1]) - Int(sckBackground[o + 1]))
+        let db = abs(Int(sckComposite[o + 2]) - Int(sckBackground[o + 2]))
+        isIcon[x] = max(dr, max(dg, db)) > iconThreshold
+      }
+
+      var hasValid = false
+      for x in 0..<width {
+        let dilatedIcon =
+          isIcon[x] || (x > 0 && isIcon[x - 1]) || (x + 1 < width && isIcon[x + 1])
+        if dilatedIcon {
+          valid[x] = false
+          continue
+        }
+        let o = (rowBase + x) * 4
+        let dr = Int(realComposite[o]) - Int(sckComposite[o])
+        let dg = Int(realComposite[o + 1]) - Int(sckComposite[o + 1])
+        let db = Int(realComposite[o + 2]) - Int(sckComposite[o + 2])
+        let maxD = max(dr, max(dg, db))
+        let minD = min(dr, min(dg, db))
+        if maxD <= maxPositiveDelta && (maxD - minD) <= maxChannelSpread {
+          valid[x] = true
+          rawR[x] = dr
+          rawG[x] = dg
+          rawB[x] = db
+          hasValid = true
+        } else {
+          valid[x] = false
+        }
+      }
+
+      guard hasValid else { continue }
+      rowHasValid[y] = true
+      anyValidRow = true
+
+      var last = -1
+      for x in 0..<width {
+        if valid[x] { last = x }
+        prevValid[x] = last
+      }
+      var next = -1
+      for x in stride(from: width - 1, through: 0, by: -1) {
+        if valid[x] { next = x }
+        nextValid[x] = next
+      }
+
+      for x in 0..<width {
+        let ir: Int
+        let ig: Int
+        let ib: Int
+        if valid[x] {
+          ir = rawR[x]
+          ig = rawG[x]
+          ib = rawB[x]
+        } else {
+          let l = prevValid[x]
+          let r = nextValid[x]
+          if l >= 0 && r >= 0 {
+            let t = Double(x - l) / Double(r - l)
+            ir = Int((Double(rawR[l]) + t * Double(rawR[r] - rawR[l])).rounded())
+            ig = Int((Double(rawG[l]) + t * Double(rawG[r] - rawG[l])).rounded())
+            ib = Int((Double(rawB[l]) + t * Double(rawB[r] - rawB[l])).rounded())
+          } else if l >= 0 {
+            ir = rawR[l]
+            ig = rawG[l]
+            ib = rawB[l]
+          } else {
+            ir = rawR[r]
+            ig = rawG[r]
+            ib = rawB[r]
+          }
+        }
+        let idx = rowBase + x
+        solvedR[idx] = ir
+        solvedG[idx] = ig
+        solvedB[idx] = ib
+        let o = idx * 4
+        out[o] = UInt8(min(255, max(0, Int(sckBackground[o]) + ir)))
+        out[o + 1] = UInt8(min(255, max(0, Int(sckBackground[o + 1]) + ig)))
+        out[o + 2] = UInt8(min(255, max(0, Int(sckBackground[o + 2]) + ib)))
+        out[o + 3] = 255
+      }
+    }
+
+    guard anyValidRow else { return sckBackground }
+
+    for y in 0..<height where !rowHasValid[y] {
+      var sourceRow: Int?
+      for d in 1..<height {
+        if y - d >= 0 && rowHasValid[y - d] {
+          sourceRow = y - d
+          break
+        }
+        if y + d < height && rowHasValid[y + d] {
+          sourceRow = y + d
+          break
+        }
+      }
+      guard let srcY = sourceRow else { continue }
+      let dstBase = y * width
+      let srcBase = srcY * width
+      for x in 0..<width {
+        let dstIdx = dstBase + x
+        let srcIdx = srcBase + x
+        let o = dstIdx * 4
+        out[o] = UInt8(min(255, max(0, Int(sckBackground[o]) + solvedR[srcIdx])))
+        out[o + 1] = UInt8(min(255, max(0, Int(sckBackground[o + 1]) + solvedG[srcIdx])))
+        out[o + 2] = UInt8(min(255, max(0, Int(sckBackground[o + 2]) + solvedB[srcIdx])))
+        out[o + 3] = 255
+      }
+    }
+
+    return out
+  }
 }

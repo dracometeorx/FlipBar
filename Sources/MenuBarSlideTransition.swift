@@ -201,6 +201,15 @@ private actor FilterCache {
     }
     let stripWidth = localMaxX - localMinX
     let sourceRect = CGRect(x: localMinX, y: 0, width: stripWidth, height: barHeight)
+    let primaryHeight =
+      NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
+      ?? targetScreen.frame.height
+    let globalCaptureRect = CGRect(
+      x: targetScreen.frame.minX + localMinX,
+      y: primaryHeight - targetScreen.frame.maxY,
+      width: stripWidth,
+      height: barHeight
+    )
     let panelFrame = NSRect(
       x: targetScreen.frame.minX + localMinX,
       y: targetScreen.frame.maxY - barHeight,
@@ -210,10 +219,11 @@ private actor FilterCache {
 
     let cache = self.filterCache
     captureTask = Task { @MainActor [weak self] in
-      // Step A: capture exact composite old strip & icon-free background strip in parallel.
-      let (cgOld, cgBg) = await Self.captureInitialStrips(
+      // Step A: capture exact composite old strip, icon-free background strip, and real shadowed framebuffer in parallel.
+      let (cgOld, cgBg, cgRealOld) = await Self.captureInitialStrips(
         displayID: displayID,
         sourceRect: sourceRect,
+        globalCaptureRect: globalCaptureRect,
         scale: scale,
         cache: cache
       )
@@ -227,6 +237,14 @@ private actor FilterCache {
 
       let oldRendered = Self.renderRGBA(cgOld, preferredSpace: cgOld.colorSpace)
       let oldIcons = cgBg.flatMap { Self.extractTransparentIcons(composite: cgOld, background: $0) }
+      let bgForDisplay: CGImage?
+      if let cgBg, let cgRealOld {
+        bgForDisplay =
+          Self.buildShadowedBackground(
+            sckBackground: cgBg, sckComposite: cgOld, realComposite: cgRealOld) ?? cgBg
+      } else {
+        bgForDisplay = cgBg
+      }
       let useTransparentMatting = (oldIcons != nil && cgBg != nil)
 
       // Step B: mount invisible exact cover over the changing region.
@@ -246,7 +264,7 @@ private actor FilterCache {
       }
       if useTransparentMatting {
         self.stageView.bgLayer.zPosition = 0
-        self.stageView.bgLayer.contents = cgBg
+        self.stageView.bgLayer.contents = bgForDisplay
         self.stageView.bgLayer.opacity = 1.0
 
         self.stageView.oldLayer.zPosition = 1
@@ -504,24 +522,34 @@ private actor FilterCache {
   private nonisolated static func captureInitialStrips(
     displayID: CGDirectDisplayID,
     sourceRect: CGRect,
+    globalCaptureRect: CGRect,
     scale: CGFloat,
     cache: FilterCache
-  ) async -> (CGImage?, CGImage?) {
+  ) async -> (CGImage?, CGImage?, CGImage?) {
     for attempt in 0..<2 {
       guard let pair = await cache.baseFilters(for: displayID, forceRefresh: attempt == 1) else {
-        return (nil, nil)
+        return (nil, nil, nil)
       }
       async let oldTask = captureStrip(filter: pair.full, sourceRect: sourceRect, scale: scale)
       async let bgTask: CGImage? =
         pair.bg != nil
         ? captureStrip(filter: pair.bg!, sourceRect: sourceRect, scale: scale) : nil
-      let (cgOld, cgBg) = await (oldTask, bgTask)
+      async let realOldTask = captureRealStrip(globalRect: globalCaptureRect)
+      let (cgOld, cgBg, cgRealOld) = await (oldTask, bgTask, realOldTask)
       if let cgOld {
-        return (cgOld, cgBg)
+        return (cgOld, cgBg, cgRealOld)
       }
       await cache.invalidate()
     }
-    return (nil, nil)
+    return (nil, nil, nil)
+  }
+
+  private nonisolated static func captureRealStrip(globalRect: CGRect) async -> CGImage? {
+    do {
+      return try await SCScreenshotManager.captureImage(in: globalRect)
+    } catch {
+      return nil
+    }
   }
 
   private nonisolated static func captureStrip(
@@ -664,6 +692,57 @@ private actor FilterCache {
       bitsPerPixel: 32,
       bytesPerRow: bytesPerRow,
       space: compRendered.space,
+      bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+      provider: provider,
+      decode: nil,
+      shouldInterpolate: true,
+      intent: .defaultIntent
+    )
+  }
+
+  private nonisolated static func buildShadowedBackground(
+    sckBackground: CGImage,
+    sckComposite: CGImage,
+    realComposite: CGImage
+  ) -> CGImage? {
+    let width = sckBackground.width
+    let height = sckBackground.height
+    guard width > 0, height > 0,
+      sckComposite.width == width, sckComposite.height == height,
+      realComposite.width == width, realComposite.height == height
+    else {
+      return nil
+    }
+    let bytesPerRow = width * 4
+    let bitmapInfo =
+      CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+
+    guard
+      let realRendered = renderRGBA(
+        realComposite, preferredSpace: realComposite.colorSpace ?? sckComposite.colorSpace),
+      let sckCompRendered = renderRGBA(sckComposite, preferredSpace: realRendered.space),
+      let sckBgRendered = renderRGBA(sckBackground, preferredSpace: realRendered.space)
+    else {
+      return nil
+    }
+
+    let outBytes = MenuBarMatting.applyRealBackgroundShadow(
+      sckBackground: sckBgRendered.bytes,
+      sckComposite: sckCompRendered.bytes,
+      realComposite: realRendered.bytes,
+      width: width,
+      height: height
+    )
+    guard let provider = CGDataProvider(data: Data(outBytes) as CFData) else {
+      return nil
+    }
+    return CGImage(
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bitsPerPixel: 32,
+      bytesPerRow: bytesPerRow,
+      space: realRendered.space,
       bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
       provider: provider,
       decode: nil,
