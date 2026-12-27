@@ -1659,4 +1659,18 @@ enum MenuBarMatting {
     return changedPixelCount(
       first: first, second: second, pixelCount: pixelCount, tolerance: tolerance) <= maxAllowed
   }
+
+  static func iconPixelsAreStable(
+    first: [UInt8],
+    second: [UInt8],
+    pixelCount: Int,
+    tolerance: Int = 18
+  ) -> Bool {
+    guard pixelCount > 0, first.count >= pixelCount * 4, second.count >= pixelCount * 4 else {
+      return false
+    }
+    let maxAllowed = max(12, pixelCount / 1000)
+    return changedPixelCount(
+      first: first, second: second, pixelCount: pixelCount, tolerance: tolerance) <= maxAllowed
+  }
 }
