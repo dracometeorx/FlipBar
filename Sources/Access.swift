@@ -324,8 +324,8 @@ enum MenuAccess {
     return .inactive
   }
 
-  static func openControlCenter() -> Bool {
-    guard trusted() else { return false }
+  private static func controlCenterItem() -> AXUIElement? {
+    guard trusted() else { return nil }
     for bundle in ["com.apple.MenuBarAgent", "com.apple.controlcenter"] {
       guard let host = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
       else { continue }
@@ -333,14 +333,76 @@ enum MenuAccess {
         AXUIElementSetMessagingTimeout(child, 0.25)
         let identifier = stringValue(child, kAXIdentifierAttribute).lowercased()
         if identifier.contains("controlcenter") || identifier.contains("bentobox") {
-          AXUIElementSetMessagingTimeout(child, 1.2)
-          if AXUIElementPerformAction(child, kAXPressAction as CFString) == .success {
-            return true
-          }
+          return child
         }
       }
     }
-    return false
+    return nil
+  }
+
+  private static func controlCenterWindows() -> [AXUIElement] {
+    guard let ccApp = NSRunningApplication.runningApplications(
+      withBundleIdentifier: "com.apple.controlcenter"
+    ).first else {
+      return []
+    }
+    let ax = AXUIElementCreateApplication(ccApp.processIdentifier)
+    AXUIElementSetMessagingTimeout(ax, 0.25)
+    return (read(ax, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+  }
+
+  private static func actionNames(of element: AXUIElement) -> [String] {
+    var names: CFArray?
+    guard AXUIElementCopyActionNames(element, &names) == .success, let arr = names as? [String]
+    else {
+      return []
+    }
+    return arr
+  }
+
+  private static func findFocusDetailsTrigger(
+    in element: AXUIElement, depth: Int = 0
+  ) -> (element: AXUIElement, action: String)? {
+    if depth > 8 { return nil }
+    AXUIElementSetMessagingTimeout(element, 0.18)
+    let idLower = stringValue(element, kAXIdentifierAttribute).lowercased()
+    if idLower.contains("focus-modes") {
+      let actions = actionNames(of: element)
+      if let detailsAction = FocusClassifier.focusDetailsActionName(in: actions) {
+        return (element, detailsAction)
+      }
+    }
+    if let kids = read(element, kAXChildrenAttribute) as? [AXUIElement] {
+      for kid in kids {
+        if let hit = findFocusDetailsTrigger(in: kid, depth: depth + 1) {
+          return hit
+        }
+      }
+    }
+    return nil
+  }
+
+  private static func findFocusModuleGroup(in element: AXUIElement, depth: Int = 0) -> AXUIElement? {
+    if depth > 8 { return nil }
+    AXUIElementSetMessagingTimeout(element, 0.18)
+    let id = stringValue(element, kAXIdentifierAttribute)
+    if id == "module-FocusModes", actionNames(of: element).contains(kAXPressAction as String) {
+      return element
+    }
+    if let kids = read(element, kAXChildrenAttribute) as? [AXUIElement] {
+      for kid in kids {
+        if let hit = findFocusModuleGroup(in: kid, depth: depth + 1) {
+          return hit
+        }
+      }
+    }
+    return nil
+  }
+
+  static func openControlCenter() -> Bool {
+    guard let ccItem = controlCenterItem() else { return false }
+    AXUIElementSetMessagingTimeout(ccItem, 1.2)
+    return AXUIElementPerformAction(ccItem, kAXPressAction as CFString) == .success
   }
 
   @discardableResult
@@ -373,9 +435,44 @@ enum MenuAccess {
           }
         }
       }
-    }
-    if openControlCenter() {
-      return true
+
+      guard let ccItem = controlCenterItem() else {
+        return openFocusSettings()
+      }
+      if let openWin = controlCenterWindows().first {
+        if let trigger = findFocusDetailsTrigger(in: openWin) {
+          AXUIElementSetMessagingTimeout(trigger.element, 1.2)
+          return AXUIElementPerformAction(trigger.element, trigger.action as CFString) == .success
+        }
+        AXUIElementSetMessagingTimeout(ccItem, 1.2)
+        return AXUIElementPerformAction(ccItem, kAXPressAction as CFString) == .success
+      }
+
+      AXUIElementSetMessagingTimeout(ccItem, 1.2)
+      let opened = AXUIElementPerformAction(ccItem, kAXPressAction as CFString) == .success
+      if opened {
+        for attempt in 0..<25 {
+          usleep(20_000)
+          guard let win = controlCenterWindows().first else { continue }
+          if let trigger = findFocusDetailsTrigger(in: win) {
+            usleep(70_000)
+            AXUIElementSetMessagingTimeout(trigger.element, 1.2)
+            if AXUIElementPerformAction(trigger.element, trigger.action as CFString) == .success {
+              return true
+            }
+            break
+          }
+          if attempt >= 6, let module = findFocusModuleGroup(in: win) {
+            usleep(70_000)
+            AXUIElementSetMessagingTimeout(module, 1.2)
+            if AXUIElementPerformAction(module, kAXPressAction as CFString) == .success {
+              return true
+            }
+            break
+          }
+        }
+        return true
+      }
     }
     return openFocusSettings()
   }

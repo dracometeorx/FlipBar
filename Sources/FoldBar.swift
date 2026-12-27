@@ -328,7 +328,7 @@ import SwiftUI
         button.title = ""
         button.imagePosition = .imageOnly
         button.toolTip =
-          "\(store.focusInfo.displayLabel)（FoldBar 代显 · 左键打开控制中心，右键更多，按住 ⌘ 可拖动位置）"
+          "\(store.focusInfo.displayLabel)（FoldBar 代显 · 点击切换专注模式，右键更多，按住 ⌘ 可拖动位置）"
         button.target = self
         button.action = #selector(focusClicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])

@@ -1327,6 +1327,16 @@ enum FocusClassifier {
     return ""
   }
 
+  static func focusDetailsActionName(in actions: [String]) -> String? {
+    if let exact = actions.first(where: {
+      let lower = $0.lowercased()
+      return lower.contains("show details") || lower.contains("显示详细") || lower.contains("显示详情")
+    }) {
+      return exact
+    }
+    return actions.first(where: { $0.hasPrefix("Name:") && !$0.lowercased().contains("remove") })
+  }
+
   static func publicFallbackSymbol(for rawSymbol: String, modeName: String) -> String {
     let lower = rawSymbol.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if lower == "_gm" || lower.contains("reduce.interruptions") { return "apple.intelligence" }

@@ -1070,6 +1070,15 @@ import Foundation
     check(
       FocusClassifier.publicFallbackSymbol(for: "_gm", modeName: "Reduce Interruptions")
         == "apple.intelligence")
+    check(
+      FocusClassifier.focusDetailsActionName(
+        in: ["AXPress", "Name:show details\nTarget:0x0\nSelector:(null)"]
+      ) == "Name:show details\nTarget:0x0\nSelector:(null)")
+    check(
+      FocusClassifier.focusDetailsActionName(
+        in: ["AXPress", "Name:显示详细信息\nTarget:0x0\nSelector:(null)"]
+      ) == "Name:显示详细信息\nTarget:0x0\nSelector:(null)")
+    check(FocusClassifier.focusDetailsActionName(in: ["AXPress", "AXShowMenu"]) == nil)
 
     // Reduce Interruptions stores "_gm" in symbolDescriptor.imageName with legacy moon.fill in symbolImageName
     let riAssertionJSON = """
