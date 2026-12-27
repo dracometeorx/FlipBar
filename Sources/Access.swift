@@ -324,6 +324,33 @@ enum MenuAccess {
     return .inactive
   }
 
+  static func openControlCenter() -> Bool {
+    guard trusted() else { return false }
+    for bundle in ["com.apple.MenuBarAgent", "com.apple.controlcenter"] {
+      guard let host = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
+      else { continue }
+      for child in children(host.processIdentifier) {
+        AXUIElementSetMessagingTimeout(child, 0.25)
+        let identifier = stringValue(child, kAXIdentifierAttribute).lowercased()
+        if identifier.contains("controlcenter") || identifier.contains("bentobox") {
+          AXUIElementSetMessagingTimeout(child, 1.2)
+          if AXUIElementPerformAction(child, kAXPressAction as CFString) == .success {
+            return true
+          }
+        }
+      }
+    }
+    return false
+  }
+
+  @discardableResult
+  static func openFocusSettings() -> Bool {
+    if let url = URL(string: "x-apple.systempreferences:com.apple.Focus-Settings.extension") {
+      return NSWorkspace.shared.open(url)
+    }
+    return false
+  }
+
   static func openFocus() -> Bool {
     if trusted() {
       for bundle in ["com.apple.MenuBarAgent", "com.apple.controlcenter"] {
@@ -347,10 +374,10 @@ enum MenuAccess {
         }
       }
     }
-    if let url = URL(string: "x-apple.systempreferences:com.apple.Focus-Settings.extension") {
-      return NSWorkspace.shared.open(url)
+    if openControlCenter() {
+      return true
     }
-    return false
+    return openFocusSettings()
   }
 
   static func liveFramesByItemKey(

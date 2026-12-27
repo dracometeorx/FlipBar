@@ -12,5 +12,6 @@
 <key>LSMinimumSystemVersion</key><string>27.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSFocusStatusUsageDescription</key><string>FoldBar 需要读取专注模式状态，以便在收纳菜单栏时为你代显勿扰或专注模式图标。</string>
 <key>NSHumanReadableCopyright</key><string>Copyright © 2026 FoldBar contributors. MIT License.</string>
 </dict></plist>

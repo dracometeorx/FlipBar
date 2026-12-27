@@ -24,6 +24,9 @@ import SwiftUI
   @Published var trusted = MenuAccess.trusted()
   @Published var screenCaptureGranted = MenuBarSlideTransition.screenCaptureGranted()
   @Published var focusInfo: FocusInfo = .inactive
+  @Published var focusStatusAuth: FocusPermissionState = FocusDetector.focusStatusAuthorization()
+  @Published var fullDiskAccessGranted: Bool = false
+  @Published var focusDetectionTier: String = "未授权"
   @Published var scanning = false
   @Published var conflict: String?
   @Published var message: String?
@@ -187,6 +190,12 @@ import SwiftUI
     ] {
       center.addObserver(self, selector: #selector(changed), name: event, object: nil)
     }
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(appDidBecomeActive),
+      name: NSApplication.didBecomeActiveNotification,
+      object: nil
+    )
     timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
       Task { @MainActor in
         guard let self else { return }
@@ -208,12 +217,16 @@ import SwiftUI
     focusTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
       Task { @MainActor in
         guard let self else { return }
-        if self.trusted && self.appearance.showFocusProxy {
+        if self.appearance.showFocusProxy {
           self.refreshFocus()
         }
       }
     }
     refresh()
+  }
+
+  @objc private func appDidBecomeActive() {
+    refreshFocus()
   }
 
   @objc private func changed() {
@@ -237,19 +250,40 @@ import SwiftUI
   }
 
   func refreshFocus() {
-    guard trusted, !scanningFocus else { return }
+    guard !scanningFocus else { return }
     scanningFocus = true
     DispatchQueue.global(qos: .utility).async { [weak self] in
-      let info = MenuAccess.scanFocus()
+      let result = FocusDetector.probe()
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         self.scanningFocus = false
-        if self.focusInfo != info {
-          self.focusInfo = info
+        if self.focusStatusAuth != result.focusStatusAuth {
+          self.focusStatusAuth = result.focusStatusAuth
+        }
+        if self.fullDiskAccessGranted != result.fullDiskAccessGranted {
+          self.fullDiskAccessGranted = result.fullDiskAccessGranted
+        }
+        if self.focusDetectionTier != result.activeTier {
+          self.focusDetectionTier = result.activeTier
+        }
+        if self.focusInfo != result.info {
+          self.focusInfo = result.info
           self.focusChanged()
         }
       }
     }
+  }
+
+  func requestFocusStatusAuthorization() {
+    FocusDetector.requestFocusStatusAuthorization { [weak self] _ in
+      Task { @MainActor in
+        self?.refreshFocus()
+      }
+    }
+  }
+
+  func openFullDiskAccessSettings() {
+    FocusDetector.openFullDiskAccessSettings()
   }
 
   func refresh() {
@@ -963,6 +997,18 @@ import SwiftUI
     DispatchQueue.global(qos: .userInitiated).async {
       _ = MenuAccess.openFocus()
     }
+  }
+
+  func openControlCenter() {
+    DispatchQueue.global(qos: .userInitiated).async {
+      if !MenuAccess.openControlCenter() {
+        _ = MenuAccess.openFocusSettings()
+      }
+    }
+  }
+
+  func openFocusSettings() {
+    _ = MenuAccess.openFocusSettings()
   }
 }
 

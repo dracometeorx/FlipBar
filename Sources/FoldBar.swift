@@ -268,7 +268,45 @@ import SwiftUI
   @objc private func openGeneralSettings() { showSettings(.general) }
   @objc private func manage() { showSettings(.icons) }
   @objc private func openAppearance() { showSettings(.appearance) }
-  @objc private func focusClicked() { store.openFocus() }
+  @objc private func focusClicked() {
+    if NSApp.currentEvent?.type == .rightMouseUp
+      || NSApp.currentEvent?.modifierFlags.contains(.control) == true
+    {
+      let menu = NSMenu()
+      let titleItem = NSMenuItem(
+        title: "当前：\(store.focusInfo.displayLabel)", action: nil, keyEquivalent: "")
+      titleItem.isEnabled = false
+      menu.addItem(titleItem)
+      menu.addItem(.separator())
+
+      let ccItem = menu.addItem(
+        withTitle: "打开控制中心", action: #selector(openControlCenterFromFocus), keyEquivalent: "")
+      ccItem.target = self
+
+      let settingsItem = menu.addItem(
+        withTitle: "打开专注模式设置…", action: #selector(openFocusSettingsFromFocus), keyEquivalent: "")
+      settingsItem.target = self
+
+      let refreshItem = menu.addItem(
+        withTitle: "刷新专注状态", action: #selector(refreshFocusFromMenu), keyEquivalent: "")
+      refreshItem.target = self
+
+      menu.addItem(.separator())
+      let foldBarItem = menu.addItem(
+        withTitle: "打开 FoldBar 设置…", action: #selector(openFoldBarSettingsFromFocus), keyEquivalent: "")
+      foldBarItem.target = self
+
+      if let button = focusItem?.button {
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
+      }
+      return
+    }
+    store.openFocus()
+  }
+  @objc private func openControlCenterFromFocus() { store.openControlCenter() }
+  @objc private func openFocusSettingsFromFocus() { store.openFocusSettings() }
+  @objc private func refreshFocusFromMenu() { store.refreshFocus() }
+  @objc private func openFoldBarSettingsFromFocus() { showSettings(.permissions) }
   @objc private func enableHiding() { store.setEnabled(true) }
   @objc private func restore() { store.setEnabled(false) }
   @objc private func quit() { NSApp.terminate(nil) }
@@ -291,14 +329,17 @@ import SwiftUI
             systemSymbolName: store.focusInfo.symbolName,
             accessibilityDescription: store.focusInfo.displayLabel
           )?.withSymbolConfiguration(config)
-          ?? NSImage(systemSymbolName: "moon.fill", accessibilityDescription: "专注模式")
+          ?? NSImage(systemSymbolName: "moon.fill", accessibilityDescription: "专注模式")?
+          .withSymbolConfiguration(config)
         image?.isTemplate = true
         button.image = image
         button.title = ""
         button.imagePosition = .imageOnly
-        button.toolTip = "\(store.focusInfo.displayLabel)（FoldBar 代显 · 点击打开专注模式）"
+        button.toolTip =
+          "\(store.focusInfo.displayLabel)（FoldBar 代显 · 左键打开控制中心，右键更多，按住 ⌘ 可拖动位置）"
         button.target = self
         button.action = #selector(focusClicked)
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
       }
     } else if let existing = focusItem {
       NSStatusBar.system.removeStatusItem(existing)

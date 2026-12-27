@@ -1322,7 +1322,7 @@ enum FocusClassifier {
     return ""
   }
 
-  private static func symbolName(for modeName: String) -> String {
+  static func symbolName(for modeName: String) -> String {
     let lower = modeName.lowercased()
     for entry in knownModes {
       if entry.keywords.contains(where: { lower.contains($0) }) {
@@ -1330,6 +1330,172 @@ enum FocusClassifier {
       }
     }
     return "moon.fill"
+  }
+}
+
+enum FocusDatabaseParser {
+  private struct ModeMeta {
+    let name: String
+    let symbol: String
+    let config: [String: Any]
+  }
+
+  static func parse(
+    assertionsData: Data?,
+    configurationsData: Data?,
+    fallbackIsFocused: Bool = false,
+    now: Date = Date(),
+    calendar: Calendar = .current
+  ) -> FocusInfo {
+    let modeMap = parseModeConfigurations(configurationsData)
+
+    if let activeModeID = parseLatestAssertionModeID(assertionsData) {
+      return resolveFocusInfo(modeID: activeModeID, modeMap: modeMap)
+    }
+
+    if fallbackIsFocused {
+      if let scheduledModeID = findActiveScheduledModeID(
+        modeMap: modeMap, now: now, calendar: calendar)
+      {
+        return resolveFocusInfo(modeID: scheduledModeID, modeMap: modeMap)
+      }
+      return FocusInfo(isActive: true, modeName: "专注模式", symbolName: "moon.fill")
+    }
+
+    return .inactive
+  }
+
+  private static func parseModeConfigurations(_ data: Data?) -> [String: ModeMeta] {
+    guard let data,
+      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let entries = json["data"] as? [[String: Any]]
+    else {
+      return [:]
+    }
+    var map: [String: ModeMeta] = [:]
+    for entry in entries {
+      guard let configs = entry["modeConfigurations"] as? [String: [String: Any]] else { continue }
+      for (modeID, cfg) in configs {
+        let modeDict = cfg["mode"] as? [String: Any]
+        let rawName = (modeDict?["name"] as? String) ?? (cfg["name"] as? String) ?? ""
+        let rawSymbol =
+          (modeDict?["symbolImageName"] as? String) ?? (cfg["symbolImageName"] as? String) ?? ""
+        map[modeID] = ModeMeta(
+          name: rawName.trimmingCharacters(in: .whitespacesAndNewlines),
+          symbol: rawSymbol.trimmingCharacters(in: .whitespacesAndNewlines),
+          config: cfg
+        )
+      }
+    }
+    return map
+  }
+
+  private static func parseLatestAssertionModeID(_ data: Data?) -> String? {
+    guard let data,
+      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let entries = json["data"] as? [[String: Any]]
+    else {
+      return nil
+    }
+    var records: [[String: Any]] = []
+    for entry in entries {
+      if let list = entry["storeAssertionRecords"] as? [[String: Any]] {
+        records.append(contentsOf: list)
+      }
+    }
+    records.sort { lhs, rhs in
+      let lt = (lhs["assertionStartDateTimestamp"] as? Double) ?? 0
+      let rt = (rhs["assertionStartDateTimestamp"] as? Double) ?? 0
+      return lt > rt
+    }
+    for record in records {
+      if let details = record["assertionDetails"] as? [String: Any],
+        let modeID = details["assertionDetailsModeIdentifier"] as? String
+      {
+        let trimmed = modeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+          return trimmed
+        }
+      }
+    }
+    return nil
+  }
+
+  private static func resolveFocusInfo(modeID: String, modeMap: [String: ModeMeta]) -> FocusInfo {
+    let meta = modeMap[modeID]
+    let modeName: String
+    if let name = meta?.name, !name.isEmpty {
+      modeName = name
+    } else {
+      modeName = defaultModeName(forIdentifier: modeID)
+    }
+    let symbolName: String
+    if let symbol = meta?.symbol, !symbol.isEmpty {
+      symbolName = symbol
+    } else {
+      symbolName = FocusClassifier.symbolName(for: modeName)
+    }
+    return FocusInfo(isActive: true, modeName: modeName, symbolName: symbolName)
+  }
+
+  private static func defaultModeName(forIdentifier modeID: String) -> String {
+    let lower = modeID.lowercased()
+    if lower.contains("donotdisturb") || lower.hasSuffix(".default") { return "勿扰模式" }
+    if lower.contains("work") { return "工作" }
+    if lower.contains("sleep") { return "睡眠" }
+    if lower.contains("personal") { return "个人" }
+    if lower.contains("driving") { return "驾驶" }
+    if lower.contains("fitness") { return "健身" }
+    if lower.contains("gaming") { return "游戏" }
+    if lower.contains("reading") { return "阅读" }
+    if lower.contains("mindfulness") { return "正念" }
+    if lower.contains("reduce") { return "减少干扰" }
+    return "专注模式"
+  }
+
+  private static func findActiveScheduledModeID(
+    modeMap: [String: ModeMeta],
+    now: Date,
+    calendar: Calendar
+  ) -> String? {
+    let comps = calendar.dateComponents([.hour, .minute, .weekday], from: now)
+    guard let hour = comps.hour, let minute = comps.minute, let weekday = comps.weekday else {
+      return nil
+    }
+    let nowMin = hour * 60 + minute
+    let yesterdayWeekday = weekday == 1 ? 7 : weekday - 1
+
+    for modeID in modeMap.keys.sorted() {
+      guard let meta = modeMap[modeID],
+        let triggers = meta.config["triggers"] as? [[String: Any]]
+      else { continue }
+      for trigger in triggers {
+        guard (trigger["enabledSetting"] as? Int) == 2,
+          let startHour = trigger["timePeriodStartTimeHour"] as? Int,
+          let startMinute = trigger["timePeriodStartTimeMinute"] as? Int,
+          let endHour = trigger["timePeriodEndTimeHour"] as? Int,
+          let endMinute = trigger["timePeriodEndTimeMinute"] as? Int
+        else { continue }
+        let start = startHour * 60 + startMinute
+        let end = endHour * 60 + endMinute
+        let mask = (trigger["timePeriodWeekdays"] as? Int) ?? 0
+
+        if start <= end {
+          guard nowMin >= start && nowMin < end else { continue }
+          if mask > 0 && (mask & (1 << (weekday - 1))) == 0 { continue }
+          return modeID
+        } else {
+          if nowMin >= start {
+            if mask > 0 && (mask & (1 << (weekday - 1))) == 0 { continue }
+            return modeID
+          } else if nowMin < end {
+            if mask > 0 && (mask & (1 << (yesterdayWeekday - 1))) == 0 { continue }
+            return modeID
+          }
+        }
+      }
+    }
+    return nil
   }
 }
 

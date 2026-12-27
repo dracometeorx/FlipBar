@@ -449,18 +449,59 @@ struct SettingsView: View {
             )
             .toggleStyle(.switch)
             Divider()
-            HStack {
+            diagnosticRow(
+              title: "专注状态权限（基础代显）",
+              ok: store.focusStatusAuth == .authorized,
+              status: store.focusStatusAuth == .authorized
+                ? "已授权（可检测勿扰/专注开关）"
+                : "未授权（点击授权即可代显月亮图标）",
+              actionTitle: store.focusStatusAuth == .authorized
+                ? nil : (store.focusStatusAuth == .denied ? "打开设置" : "前往授权"),
+              action: store.focusStatusAuth == .authorized
+                ? nil : { store.requestFocusStatusAuthorization() }
+            )
+            Divider()
+            diagnosticRow(
+              title: "完全磁盘访问（精准图标 · 可选）",
+              ok: store.fullDiskAccessGranted,
+              status: store.fullDiskAccessGranted
+                ? "已授权（精准还原工作/睡眠/自定义图标）"
+                : "未授权（授权后可区分工作、自定义图标与名称）",
+              actionTitle: store.fullDiskAccessGranted ? nil : "打开设置",
+              action: store.fullDiskAccessGranted
+                ? nil : { store.openFullDiskAccessSettings() }
+            )
+            Divider()
+            HStack(spacing: 8) {
               Text("当前专注模式检测")
                 .font(.callout)
+              Text("· \(store.focusDetectionTier)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
               Spacer()
-              Text(store.focusInfo.isActive ? store.focusInfo.displayLabel : "未开启")
-                .font(.callout)
-                .foregroundStyle(store.focusInfo.isActive ? Color.primary : Color.secondary)
+              if store.focusInfo.isActive {
+                HStack(spacing: 5) {
+                  Image(systemName: store.focusInfo.symbolName)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                  Text(store.focusInfo.displayLabel)
+                    .font(.callout)
+                    .foregroundStyle(Color.primary)
+                }
+              } else {
+                Text("未开启")
+                  .font(.callout)
+                  .foregroundStyle(Color.secondary)
+              }
               Button("立即检测") {
                 store.refreshFocus()
               }
               .controlSize(.small)
             }
+            Text("提示：代显图标出现后，可按住 ⌘ 拖动到控制中心或时钟旁，macOS 会记住该位置。")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
           }
         }
       }

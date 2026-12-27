@@ -886,6 +886,136 @@ import Foundation
     check(MenuBarMatting.changedPixelCount(first: base10, second: diff8, pixelCount: 10) == 8)
     check(!MenuBarMatting.imagesAreStable(first: base10, second: diff8, pixelCount: 10))
 
+    // FocusDatabaseParser tests
+    let sampleConfigsJSON = """
+    {
+      "data": [{
+        "modeConfigurations": {
+          "com.apple.focus.work": {
+            "mode": { "name": "工作", "symbolImageName": "briefcase.fill" },
+            "triggers": [{
+              "enabledSetting": 2,
+              "timePeriodStartTimeHour": 9,
+              "timePeriodStartTimeMinute": 0,
+              "timePeriodEndTimeHour": 18,
+              "timePeriodEndTimeMinute": 0,
+              "timePeriodWeekdays": 62
+            }]
+          },
+          "custom-coding-uuid": {
+            "mode": { "name": "深度写代码", "symbolImageName": "laptopcomputer" },
+            "triggers": []
+          },
+          "com.apple.sleep.sleep-mode": {
+            "mode": { "name": "睡眠", "symbolImageName": "bed.double.fill" },
+            "triggers": [{
+              "enabledSetting": 2,
+              "timePeriodStartTimeHour": 23,
+              "timePeriodStartTimeMinute": 0,
+              "timePeriodEndTimeHour": 7,
+              "timePeriodEndTimeMinute": 0
+            }]
+          }
+        }
+      }]
+    }
+    """.data(using: .utf8)!
+
+    let workAssertionJSON = """
+    {
+      "data": [{
+        "storeAssertionRecords": [{
+          "assertionStartDateTimestamp": 100.0,
+          "assertionDetails": { "assertionDetailsModeIdentifier": "com.apple.focus.work" }
+        }]
+      }]
+    }
+    """.data(using: .utf8)!
+    let parsedWork = FocusDatabaseParser.parse(
+      assertionsData: workAssertionJSON, configurationsData: sampleConfigsJSON)
+    check(parsedWork.isActive && parsedWork.modeName == "工作" && parsedWork.symbolName == "briefcase.fill")
+
+    let customAssertionJSON = """
+    {
+      "data": [{
+        "storeAssertionRecords": [{
+          "assertionStartDateTimestamp": 200.0,
+          "assertionDetails": { "assertionDetailsModeIdentifier": "custom-coding-uuid" }
+        }]
+      }]
+    }
+    """.data(using: .utf8)!
+    let parsedCustom = FocusDatabaseParser.parse(
+      assertionsData: customAssertionJSON, configurationsData: sampleConfigsJSON)
+    check(
+      parsedCustom.isActive && parsedCustom.modeName == "深度写代码"
+        && parsedCustom.symbolName == "laptopcomputer")
+
+    let multiAssertionJSON = """
+    {
+      "data": [{
+        "storeAssertionRecords": [
+          {
+            "assertionStartDateTimestamp": 100.0,
+            "assertionDetails": { "assertionDetailsModeIdentifier": "com.apple.focus.work" }
+          },
+          {
+            "assertionStartDateTimestamp": 300.0,
+            "assertionDetails": { "assertionDetailsModeIdentifier": "custom-coding-uuid" }
+          }
+        ]
+      }]
+    }
+    """.data(using: .utf8)!
+    let parsedLatest = FocusDatabaseParser.parse(
+      assertionsData: multiAssertionJSON, configurationsData: sampleConfigsJSON)
+    check(parsedLatest.modeName == "深度写代码" && parsedLatest.symbolName == "laptopcomputer")
+
+    let emptyAssertionJSON = """
+    { "data": [{ "storeAssertionRecords": [] }] }
+    """.data(using: .utf8)!
+    check(
+      !FocusDatabaseParser.parse(
+        assertionsData: emptyAssertionJSON, configurationsData: sampleConfigsJSON,
+        fallbackIsFocused: false
+      ).isActive)
+
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(secondsFromGMT: 0)!
+    // Monday 2026-12-28 10:30 UTC (weekday = 2, bit 1 -> mask 62 = Mon..Fri)
+    let workTime = cal.date(
+      from: DateComponents(year: 2026, month: 12, day: 28, hour: 10, minute: 30))!
+    let scheduledWork = FocusDatabaseParser.parse(
+      assertionsData: emptyAssertionJSON, configurationsData: sampleConfigsJSON,
+      fallbackIsFocused: true, now: workTime, calendar: cal)
+    check(scheduledWork.isActive && scheduledWork.modeName == "工作" && scheduledWork.symbolName == "briefcase.fill")
+
+    // Overnight sleep trigger 23:00-07:00 checked at 02:15 UTC
+    let sleepTime = cal.date(
+      from: DateComponents(year: 2026, month: 12, day: 28, hour: 2, minute: 15))!
+    let scheduledSleep = FocusDatabaseParser.parse(
+      assertionsData: emptyAssertionJSON, configurationsData: sampleConfigsJSON,
+      fallbackIsFocused: true, now: sleepTime, calendar: cal)
+    check(
+      scheduledSleep.isActive && scheduledSleep.modeName == "睡眠"
+        && scheduledSleep.symbolName == "bed.double.fill")
+
+    // Saturday 2026-12-26 14:00 UTC -> no matching schedule -> generic fallback
+    let weekendTime = cal.date(
+      from: DateComponents(year: 2026, month: 12, day: 26, hour: 14, minute: 0))!
+    let fallbackNoMatch = FocusDatabaseParser.parse(
+      assertionsData: emptyAssertionJSON, configurationsData: sampleConfigsJSON,
+      fallbackIsFocused: true, now: weekendTime, calendar: cal)
+    check(
+      fallbackNoMatch.isActive && fallbackNoMatch.modeName == "专注模式"
+        && fallbackNoMatch.symbolName == "moon.fill")
+
+    let fallbackNil = FocusDatabaseParser.parse(
+      assertionsData: nil, configurationsData: nil, fallbackIsFocused: true)
+    check(
+      fallbackNil.isActive && fallbackNil.modeName == "专注模式"
+        && fallbackNil.symbolName == "moon.fill")
+
     print(
       "\(n) checks passed. MenuBarClientCore configuration only (no activation): \(FBVisibility.checkConfiguration())"
     )
