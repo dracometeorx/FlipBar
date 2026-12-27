@@ -44,7 +44,7 @@ private actor FilterCache {
     for displayID: CGDirectDisplayID,
     forceRefresh: Bool = false
   ) async -> (full: SCContentFilter, bg: SCContentFilter?)? {
-    if !forceRefresh, let cached = cachedPairs[displayID] {
+    if !forceRefresh, let cached = cachedPairs[displayID], cached.bg != nil {
       return cached
     }
     do {
@@ -55,11 +55,9 @@ private actor FilterCache {
       }
       let full = SCContentFilter(
         display: display, excludingApplications: [], exceptingWindows: [])
-      let menubarWin =
-        content.windows.first(where: {
-          $0.windowLayer == 24 && $0.title == "Menubar" && $0.frame.intersects(display.frame)
-        })
-        ?? content.windows.first(where: { $0.windowLayer == 24 && $0.title == "Menubar" })
+      let menubarWin = content.windows.first(where: {
+        $0.windowLayer == 24 && $0.title == "Menubar" && $0.frame.intersects(display.frame)
+      })
       let bg = menubarWin.map { SCContentFilter(display: display, excludingWindows: [$0]) }
       let pair = (full: full, bg: bg)
       cachedPairs[displayID] = pair
@@ -102,6 +100,7 @@ private actor FilterCache {
   private var overlayFilterTask: Task<SCContentFilter?, Never>?
   private var settleWork: DispatchWorkItem?
   private var safetyWork: DispatchWorkItem?
+  private var watchdogWork: DispatchWorkItem?
   private var generation: UInt64 = 0
 
   static func screenCaptureGranted() -> Bool {
@@ -140,6 +139,9 @@ private actor FilterCache {
       queue: .main
     ) { [weak self] _ in
       guard let self else { return }
+      MainActor.assumeIsolated {
+        self.hideImmediate()
+      }
       Task { await self.filterCache.invalidate() }
     }
   }
@@ -153,8 +155,10 @@ private actor FilterCache {
   func run(
     screen: NSScreen?,
     direction: Int,
-    stationaryRightX: CGFloat?,
+    resolveStationaryRightX: (@Sendable () async -> CGFloat?)? = nil,
     animate: Bool,
+    shouldCommit: (@MainActor () -> Bool)? = nil,
+    onAbort: (@MainActor () -> Void)? = nil,
     performSwap: @escaping @MainActor (@escaping @MainActor () -> Void) -> Bool,
     onDissolveStart: @escaping @MainActor () -> Void
   ) {
@@ -162,10 +166,12 @@ private actor FilterCache {
     overlayFilterTask?.cancel()
     settleWork?.cancel()
     safetyWork?.cancel()
+    watchdogWork?.cancel()
     captureTask = nil
     overlayFilterTask = nil
     settleWork = nil
     safetyWork = nil
+    watchdogWork = nil
     generation &+= 1
     let gen = generation
 
@@ -177,6 +183,10 @@ private actor FilterCache {
         (targetScreen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
         .uint32Value
     else {
+      if let shouldCommit, !shouldCommit() {
+        onAbort?()
+        return
+      }
       let changed = performSwap({})
       if changed { onDissolveStart() }
       return
@@ -192,33 +202,56 @@ private actor FilterCache {
       localMinX + 120,
       min(targetScreen.frame.width, ceil(targetScreen.frame.width - 170))
     )
-    let localMaxX: CGFloat
-    if let stationaryRightX {
-      let candidate = floor(stationaryRightX - targetScreen.frame.minX) - 1
-      localMaxX = candidate >= localMinX + 80 ? min(fullMaxX, candidate) : fullMaxX
-    } else {
-      localMaxX = fullMaxX
-    }
-    let stripWidth = localMaxX - localMinX
-    let sourceRect = CGRect(x: localMinX, y: 0, width: stripWidth, height: barHeight)
     let primaryHeight =
-      NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
-      ?? targetScreen.frame.height
-    let globalCaptureRect = CGRect(
-      x: targetScreen.frame.minX + localMinX,
-      y: primaryHeight - targetScreen.frame.maxY,
-      width: stripWidth,
-      height: barHeight
-    )
-    let panelFrame = NSRect(
-      x: targetScreen.frame.minX + localMinX,
-      y: targetScreen.frame.maxY - barHeight,
-      width: stripWidth,
-      height: barHeight
-    )
+      (NSScreen.screens.first(where: { $0.frame.origin == .zero }) ?? NSScreen.screens.first)?
+      .frame.height ?? targetScreen.frame.height
+    let targetScreenFrame = targetScreen.frame
+
+    // Pre-swap watchdog: if boundary resolution or initial capture stalls, abort overlay and perform instant swap.
+    let preWatchdog = DispatchWorkItem { [weak self] in
+      guard let self, gen == self.generation else { return }
+      self.generation &+= 1
+      self.captureTask?.cancel()
+      self.captureTask = nil
+      self.watchdogWork = nil
+      self.clearOverlay()
+      if let shouldCommit, !shouldCommit() {
+        onAbort?()
+        return
+      }
+      let changed = performSwap({})
+      if changed { onDissolveStart() }
+    }
+    self.watchdogWork = preWatchdog
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: preWatchdog)
 
     let cache = self.filterCache
     captureTask = Task { @MainActor [weak self] in
+      let stationaryRightX = await resolveStationaryRightX?()
+      guard let self, gen == self.generation else { return }
+
+      let localMaxX: CGFloat
+      if let stationaryRightX {
+        let candidate = floor(stationaryRightX - targetScreenFrame.minX) - 1
+        localMaxX = candidate >= localMinX + 80 ? min(fullMaxX, candidate) : fullMaxX
+      } else {
+        localMaxX = fullMaxX
+      }
+      let stripWidth = localMaxX - localMinX
+      let sourceRect = CGRect(x: localMinX, y: 0, width: stripWidth, height: barHeight)
+      let globalCaptureRect = CGRect(
+        x: targetScreenFrame.minX + localMinX,
+        y: primaryHeight - targetScreenFrame.maxY,
+        width: stripWidth,
+        height: barHeight
+      )
+      let panelFrame = NSRect(
+        x: targetScreenFrame.minX + localMinX,
+        y: targetScreenFrame.maxY - barHeight,
+        width: stripWidth,
+        height: barHeight
+      )
+
       // Step A: capture exact composite old strip, icon-free background strip, and real shadowed framebuffer in parallel.
       let (cgOld, cgBg, cgRealOld) = await Self.captureInitialStrips(
         displayID: displayID,
@@ -227,9 +260,17 @@ private actor FilterCache {
         scale: scale,
         cache: cache
       )
-      guard let self, gen == self.generation else { return }
+      guard gen == self.generation else { return }
+
+      if let shouldCommit, !shouldCommit() {
+        self.hideImmediate()
+        onAbort?()
+        return
+      }
 
       guard let cgOld else {
+        self.watchdogWork?.cancel()
+        self.watchdogWork = nil
         let changed = performSwap({})
         if changed { onDissolveStart() }
         return
@@ -290,6 +331,15 @@ private actor FilterCache {
       CATransaction.commit()
       self.panel.alphaValue = 1.0
       self.panel.orderFrontRegardless()
+
+      // Post-overlay watchdog: guarantee the overlay is removed even if reveal capture hangs indefinitely.
+      self.watchdogWork?.cancel()
+      let postWatchdog = DispatchWorkItem { [weak self] in
+        guard let self, gen == self.generation else { return }
+        self.hideImmediate()
+      }
+      self.watchdogWork = postWatchdog
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: postWatchdog)
 
       // Wait one frame so WindowServer composites the overlay before mutating assertion.
       try? await Task.sleep(nanoseconds: 16_000_000)
@@ -455,6 +505,7 @@ private actor FilterCache {
       if !changed {
         filterTask.cancel()
         self.hideImmediate()
+        onAbort?()
         return
       }
 
@@ -499,15 +550,19 @@ private actor FilterCache {
     overlayFilterTask?.cancel()
     settleWork?.cancel()
     safetyWork?.cancel()
+    watchdogWork?.cancel()
     captureTask = nil
     overlayFilterTask = nil
     settleWork = nil
     safetyWork = nil
+    watchdogWork = nil
     generation &+= 1
     clearOverlay()
   }
 
   private func clearOverlay() {
+    watchdogWork?.cancel()
+    watchdogWork = nil
     panel.alphaValue = 0
     panel.orderOut(nil)
     CATransaction.begin()

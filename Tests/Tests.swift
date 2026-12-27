@@ -77,6 +77,44 @@ import Foundation
         running: ["one", "com.apple.foo", Layout.own], detected: ["one"], enabled: true,
         trusted: true, conflict: false, installed: true, pageIndex: 1) == nil)
 
+    // Secondary-page last-app exit normalization (never leave Page 1 hidden on an empty secondary page)
+    let normLayout = Layout(["p2a"])
+    check(
+      normLayout.normalizedActivePageIndex(1, running: ["p1a", "p2a"], detected: []) == 1)
+    check(
+      normLayout.normalizedActivePageIndex(1, running: ["p1a"], detected: []) == 0)
+    check(
+      normLayout.allowList(
+        running: ["p1a", "com.apple.foo", Layout.own], detected: [], enabled: true,
+        trusted: true, conflict: false, installed: true, pageIndex: 1) == nil)
+    var norm3 = Layout(["p2a"])
+    _ = norm3.addPage(name: "Page 3")
+    norm3.assign("p3a", to: .page(2))
+    check(norm3.normalizedActivePageIndex(1, running: ["p1a", "p3a"], detected: []) == 0)
+    let fallbackPage0 = norm3.allowList(
+      running: ["p1a", "p3a", "com.apple.foo", Layout.own], detected: [], enabled: true,
+      trusted: true, conflict: false, installed: true, pageIndex: 1)!
+    check(fallbackPage0.contains("p1a") && !fallbackPage0.contains("p3a"))
+
+    // AutoReturnTracker strict leave-time countdown & re-entry guard
+    var tracker = AutoReturnTracker()
+    tracker.reset(inMenuBar: true, now: 0)
+    check(!tracker.shouldTrigger(inMenuBar: true, now: 20, delay: 5))
+    check(!tracker.shouldTrigger(inMenuBar: false, now: 20, delay: 5))
+    check(!tracker.shouldTrigger(inMenuBar: false, now: 20.5, delay: 5))
+    check(!tracker.shouldTrigger(inMenuBar: false, now: 24.9, delay: 5))
+    // Re-entering menu bar before deadline resets countdown
+    tracker.updatePointer(inMenuBar: true, now: 24.95)
+    check(!tracker.shouldTrigger(inMenuBar: false, now: 26.0, delay: 5))
+    check(!tracker.shouldTrigger(inMenuBar: false, now: 30.9, delay: 5))
+    // Triggers exactly after 5s outside menu bar, then blocks re-entry until reset/cancelInFlight
+    check(tracker.shouldTrigger(inMenuBar: false, now: 31.0, delay: 5))
+    check(!tracker.shouldTrigger(inMenuBar: false, now: 31.5, delay: 5))
+    check(!tracker.shouldTrigger(inMenuBar: false, now: 40.0, delay: 5))
+    tracker.cancelInFlight(inMenuBar: false, now: 40.0)
+    check(!tracker.shouldTrigger(inMenuBar: false, now: 44.9, delay: 5))
+    check(tracker.shouldTrigger(inMenuBar: false, now: 45.0, delay: 5))
+
     // Multi-page & 4-tier classification tests
     var ml = Layout(["p2a", "p2b"])
     check(ml.pages.count == 2)

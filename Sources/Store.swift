@@ -9,6 +9,7 @@ import SwiftUI
   private var revision = 0
   private var pending = false
   private var usedIDs = Set<String>()
+  private var lastScannedRunningIDs = Set<String>()
   private var timer: Timer?
   private var focusTimer: Timer?
   private var refreshWork: DispatchWorkItem?
@@ -54,6 +55,7 @@ import SwiftUI
   var swapStateChanged: () -> Void = {}
   var openSettingsWindow: (SettingsSection) -> Void = { _ in }
   var ownStatusItemFrame: () -> CGRect? = { nil }
+  var cancelActiveTransition: () -> Void = {}
 
   var swapped: Bool { activePageIndex > 0 }
   var shouldHideOwnStatusItem: Bool {
@@ -205,11 +207,12 @@ import SwiftUI
           self.screenCaptureGranted = scGranted
         }
         let nowIDs = self.runningIDs()
+        let baselineIDs = self.scanning ? self.lastScannedRunningIDs : self.usedIDs
         let tracked = self.layout.allExplicitIDs()
         let trackedNow = nowIDs.intersection(tracked)
-        let trackedPrev = self.usedIDs.intersection(tracked)
+        let trackedPrev = baselineIDs.intersection(tracked)
         if self.trusted != MenuAccess.trusted()
-          || (self.enabled && (!nowIDs.isSubset(of: self.usedIDs) || trackedNow != trackedPrev))
+          || (self.enabled && (!nowIDs.isSubset(of: baselineIDs) || trackedNow != trackedPrev))
         {
           self.refresh()
         }
@@ -281,19 +284,25 @@ import SwiftUI
     screenCaptureGranted = MenuBarSlideTransition.screenCaptureGranted()
     conflict = manager()
     if !trusted || conflict != nil {
+      cancelActiveTransition()
       if activePageIndex != 0 {
         activePageIndex = 0
         swapStateChanged()
       }
-      if enabled { setEnabled(false) }
+      if enabled { setEnabled(false, persist: false) }
       if !trusted {
         entries = []
+        systemEntries = []
         if focusInfo != .inactive {
           focusInfo = .inactive
           focusChanged()
         }
+        appearanceChanged()
         return
       }
+      appearanceChanged()
+    } else if !enabled && message == nil && defaults.bool(forKey: "enabled") && canEnable {
+      enabled = true
     }
     if appearance.showFocusProxy {
       refreshFocus()
@@ -303,6 +312,7 @@ import SwiftUI
       return
     }
     scanning = true
+    lastScannedRunningIDs = runningIDs()
     let work = apps.compactMap { app -> (String, pid_t, String)? in
       guard let id = app.bundleIdentifier, Layout.eligible(id), !app.isTerminated else {
         return nil
@@ -328,12 +338,8 @@ import SwiftUI
     group.notify(queue: .main) { [weak self] in
       guard let self else { return }
       self.scanning = false
-      if self.stale {
-        self.stale = false
-        self.refresh()
-        return
-      }
       guard MenuAccess.trusted() else {
+        self.stale = false
         self.refresh()
         return
       }
@@ -350,6 +356,10 @@ import SwiftUI
         self.updateVisibility()
       }
       self.appearanceChanged()
+      if self.stale {
+        self.stale = false
+        self.refresh()
+      }
     }
   }
 
@@ -666,6 +676,7 @@ import SwiftUI
       renamingPageIndex = nil
     }
     if activePageIndex >= layout.pages.count || activePageIndex == index {
+      cancelActiveTransition()
       activePageIndex = 0
       swapStateChanged()
     }
@@ -688,7 +699,11 @@ import SwiftUI
     appearanceChanged()
   }
 
-  func setActivePage(_ index: Int, onSettled: (() -> Void)? = nil) {
+  func setActivePage(
+    _ index: Int,
+    fromTransition: Bool = false,
+    onSettled: (() -> Void)? = nil
+  ) {
     guard layout.pages.indices.contains(index) else {
       onSettled?()
       return
@@ -703,6 +718,9 @@ import SwiftUI
       onSettled?()
       return
     }
+    if !fromTransition {
+      cancelActiveTransition()
+    }
     activePageIndex = index
     updateVisibility(onSettled: onSettled)
     appearanceChanged()
@@ -711,12 +729,22 @@ import SwiftUI
   }
 
   @discardableResult
-  func stepPage(by delta: Int) -> Bool {
-    guard enabled && canEnable else { return false }
+  func stepPage(
+    by delta: Int,
+    fromTransition: Bool = false,
+    onSettled: (() -> Void)? = nil
+  ) -> Bool {
+    guard enabled && canEnable else {
+      onSettled?()
+      return false
+    }
     let next = layout.stepActivePageIndex(
       from: activePageIndex, by: delta, running: runningIDs(), detected: Set(entries.map(\.bundle)))
-    guard next != activePageIndex else { return false }
-    setActivePage(next)
+    guard next != activePageIndex else {
+      onSettled?()
+      return false
+    }
+    setActivePage(next, fromTransition: fromTransition, onSettled: onSettled)
     return true
   }
 
@@ -731,22 +759,22 @@ import SwiftUI
     return (pos, max(1, indices.count))
   }
 
-  func cycleNextPage(onSettled: (() -> Void)? = nil) {
+  func cycleNextPage(fromTransition: Bool = false, onSettled: (() -> Void)? = nil) {
     guard enabled && canEnable else {
       onSettled?()
       return
     }
     let next = layout.nextActivePageIndex(
       from: activePageIndex, running: runningIDs(), detected: Set(entries.map(\.bundle)))
-    setActivePage(next, onSettled: onSettled)
+    setActivePage(next, fromTransition: fromTransition, onSettled: onSettled)
   }
 
   func setSwapped(_ value: Bool) {
     setActivePage(value ? 1 : 0)
   }
 
-  func toggleSwap(onSettled: (() -> Void)? = nil) {
-    cycleNextPage(onSettled: onSettled)
+  func toggleSwap(fromTransition: Bool = false, onSettled: (() -> Void)? = nil) {
+    cycleNextPage(fromTransition: fromTransition, onSettled: onSettled)
   }
 
   // MARK: - Appearance
@@ -803,14 +831,19 @@ import SwiftUI
 
   // MARK: - Hiding Assertion
 
-  func setEnabled(_ value: Bool) {
+  func setEnabled(_ value: Bool, persist: Bool = true) {
     if value { conflict = manager() }
     let shouldEnable = value && canEnable
     enabled = shouldEnable
-    defaults.set(enabled, forKey: "enabled")
-    if !enabled && activePageIndex != 0 {
-      activePageIndex = 0
-      swapStateChanged()
+    if persist {
+      defaults.set(enabled, forKey: "enabled")
+    }
+    if !enabled {
+      cancelActiveTransition()
+      if activePageIndex != 0 {
+        activePageIndex = 0
+        swapStateChanged()
+      }
     }
     message = nil
     updateVisibility()
@@ -830,18 +863,26 @@ import SwiftUI
   }
 
   func stop() {
+    cancelActiveTransition()
     activePageIndex = 0
     releaseLease()
     swapStateChanged()
   }
 
   private func failed(_ note: String) {
-    setEnabled(false)
+    setEnabled(false, persist: false)
     message = note
   }
 
   private func updateVisibility(onSettled: (() -> Void)? = nil) {
     usedIDs = runningIDs()
+    let normalizedPage = layout.normalizedActivePageIndex(
+      activePageIndex, running: usedIDs, detected: Set(entries.map(\.bundle)))
+    if activePageIndex != normalizedPage {
+      activePageIndex = normalizedPage
+      cancelActiveTransition()
+      swapStateChanged()
+    }
     conflict = manager()
     trusted = MenuAccess.trusted()
     let ids = layout.allowList(

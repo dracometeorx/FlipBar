@@ -12,7 +12,7 @@ import SwiftUI
   private var globalScroll: Any?
   private var localScroll: Any?
   private var swapIdle: Timer?
-  private var swapLastTouch = Date()
+  private var autoReturnTracker = AutoReturnTracker()
   private var swapMonitor: Any?
 
   static func main() {
@@ -40,6 +40,7 @@ import SwiftUI
     store.swapStateChanged = { [weak self] in self?.syncSwapMonitor() }
     store.openSettingsWindow = { [weak self] section in self?.showSettings(section) }
     store.ownStatusItemFrame = { [weak self] in self?.ownStatusItemQuartzFrame() }
+    store.cancelActiveTransition = { [weak self] in self?.barTransition.hideImmediate() }
     store.start()
     updateStatusButton()
     updateFocusStatusItem()
@@ -87,10 +88,15 @@ import SwiftUI
     NSApp.mainMenu = mainMenu
   }
 
+  private static func primaryScreenHeight() -> CGFloat? {
+    (NSScreen.screens.first(where: { $0.frame.origin == .zero }) ?? NSScreen.screens.first)?
+      .frame.height
+  }
+
   private func ownStatusItemQuartzFrame() -> CGRect? {
     guard item?.isVisible != false,
       let rect = item?.button?.window?.frame,
-      let primaryHeight = NSScreen.screens.first?.frame.height
+      let primaryHeight = Self.primaryScreenHeight()
     else { return nil }
     return CGRect(
       x: rect.minX,
@@ -159,71 +165,139 @@ import SwiftUI
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
       }
     } else if store.enabled && store.canEnable {
-      flipPage(on: item.button?.window?.screen, direction: 1)
+      let nextIdx = store.layout.nextActivePageIndex(
+        from: store.activePageIndex,
+        running: Set(store.apps.compactMap(\.bundleIdentifier)),
+        detected: Set(store.entries.map(\.bundle))
+      )
+      transitionToPage(nextIdx, on: item.button?.window?.screen, direction: 1, showHUD: true)
+    } else if store.swapped {
+      store.setActivePage(0)
     } else {
       showSettings(store.trusted ? .icons : .permissions)
     }
   }
 
-  private func stationaryRightBoundary(toPage nextPage: Int) -> CGFloat? {
+  private func makeStationaryRightXResolver(
+    toPage nextPage: Int,
+    on screen: NSScreen?
+  ) -> (@Sendable () async -> CGFloat?)? {
+    let layout = store.layout
+    let fromPage = store.activePageIndex
     let baseItems = store.liveDescriptors
-    let stationaryKeys = store.layout.trailingStationaryPinnedKeys(
-      fromPage: store.activePageIndex,
+    let stationaryKeys = layout.trailingStationaryPinnedKeys(
+      fromPage: fromPage,
       toPage: nextPage,
       liveItems: baseItems
     )
     guard !stationaryKeys.isEmpty else { return nil }
 
     var relevantBundles = Set(stationaryKeys.map { ItemKey.bundle(from: $0) })
-    let oldIdx =
-      store.layout.pages.indices.contains(store.activePageIndex) ? store.activePageIndex : 0
-    let newIdx = store.layout.pages.indices.contains(nextPage) ? nextPage : 0
-    relevantBundles.formUnion(store.layout.pages[oldIdx].apps)
-    relevantBundles.formUnion(store.layout.pages[newIdx].apps)
+    let oldIdx = layout.pages.indices.contains(fromPage) ? fromPage : 0
+    let newIdx = layout.pages.indices.contains(nextPage) ? nextPage : 0
+    relevantBundles.formUnion(layout.pages[oldIdx].apps)
+    relevantBundles.formUnion(layout.pages[newIdx].apps)
+    let ownFrame = ownStatusItemQuartzFrame()
 
-    let freshFrames = MenuAccess.liveFramesByItemKey(
-      forBundles: relevantBundles,
-      ownFrame: ownStatusItemQuartzFrame()
-    )
-    let freshItems: [ItemDescriptor] = baseItems.map { item in
-      guard relevantBundles.contains(item.bundle) else { return item }
-      return ItemDescriptor(
-        key: item.key,
-        bundle: item.bundle,
-        name: item.name,
-        subLabel: item.subLabel,
-        frame: freshFrames[item.key],
-        isSystem: item.isSystem,
-        symbolName: item.symbolName
+    let targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first
+    let targetQuartzRect: CGRect? = {
+      guard let targetScreen, let primaryHeight = Self.primaryScreenHeight() else { return nil }
+      let f = targetScreen.frame
+      return CGRect(
+        x: f.minX,
+        y: primaryHeight - f.maxY,
+        width: f.width,
+        height: f.height
+      )
+    }()
+
+    let capturedBundles = relevantBundles
+    return { @Sendable () async -> CGFloat? in
+      let freshFrames: [String: CGRect]? = await withCheckedContinuation { continuation in
+        final class OnceFlag: @unchecked Sendable {
+          private let lock = NSLock()
+          private var done = false
+          func claim() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if done { return false }
+            done = true
+            return true
+          }
+        }
+        let once = OnceFlag()
+        DispatchQueue.global(qos: .userInitiated).async {
+          let frames = MenuAccess.liveFramesByItemKey(
+            forBundles: capturedBundles,
+            ownFrame: ownFrame
+          )
+          if once.claim() {
+            continuation.resume(returning: frames)
+          }
+        }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) {
+          if once.claim() {
+            continuation.resume(returning: nil)
+          }
+        }
+      }
+
+      func frameOnTargetScreen(_ frame: CGRect?) -> CGRect? {
+        guard let frame else { return nil }
+        guard let rect = targetQuartzRect else { return frame }
+        let inX = frame.midX >= rect.minX - 4 && frame.midX <= rect.maxX + 4
+        let inY = frame.minY >= rect.minY - 8 && frame.minY <= rect.minY + 60
+        return (inX && inY) ? frame : nil
+      }
+
+      let resolvedItems: [ItemDescriptor] = baseItems.map { item in
+        let rawFrame: CGRect?
+        if let freshFrames, capturedBundles.contains(item.bundle) {
+          rawFrame = freshFrames[item.key]
+        } else {
+          rawFrame = item.frame
+        }
+        return ItemDescriptor(
+          key: item.key,
+          bundle: item.bundle,
+          name: item.name,
+          subLabel: item.subLabel,
+          frame: frameOnTargetScreen(rawFrame),
+          isSystem: item.isSystem,
+          symbolName: item.symbolName
+        )
+      }
+      return layout.changingRightEdgeX(
+        fromPage: fromPage,
+        toPage: nextPage,
+        liveItems: resolvedItems
       )
     }
-    return store.layout.changingRightEdgeX(
-      fromPage: store.activePageIndex,
-      toPage: nextPage,
-      liveItems: freshItems
-    )
   }
 
-  private func flipPage(on screen: NSScreen?, direction: Int) {
-    let nextIdx = store.layout.nextActivePageIndex(
-      from: store.activePageIndex,
-      running: Set(store.apps.compactMap(\.bundleIdentifier)),
-      detected: Set(store.entries.map(\.bundle))
-    )
-    let stationaryX = stationaryRightBoundary(toPage: nextIdx)
+  private func transitionToPage(
+    _ targetIndex: Int,
+    on screen: NSScreen?,
+    direction: Int,
+    showHUD: Bool,
+    shouldCommit: (@MainActor () -> Bool)? = nil,
+    onAbort: (@MainActor () -> Void)? = nil
+  ) {
     barTransition.run(
       screen: screen,
       direction: direction,
-      stationaryRightX: stationaryX,
+      resolveStationaryRightX: makeStationaryRightXResolver(toPage: targetIndex, on: screen),
       animate: store.appearance.animateTransitions,
+      shouldCommit: shouldCommit,
+      onAbort: onAbort,
       performSwap: { [weak self] onSettled in
         guard let self else { onSettled(); return false }
         let prev = self.store.activePageIndex
-        self.store.toggleSwap(onSettled: onSettled)
+        self.store.setActivePage(targetIndex, fromTransition: true, onSettled: onSettled)
         return self.store.activePageIndex != prev
       },
       onDissolveStart: { [weak self] in
-        guard let self else { return }
+        guard let self, showHUD else { return }
         let pos = self.store.navigablePagePosition()
         self.pageHUD.show(
           pageIndex: pos.index,
@@ -240,30 +314,7 @@ import SwiftUI
     let targetIndex = sender.tag
     let screen = item.button?.window?.screen
     let direction = targetIndex >= store.activePageIndex ? 1 : -1
-    let stationaryX = stationaryRightBoundary(toPage: targetIndex)
-    barTransition.run(
-      screen: screen,
-      direction: direction,
-      stationaryRightX: stationaryX,
-      animate: store.appearance.animateTransitions,
-      performSwap: { [weak self] onSettled in
-        guard let self else { onSettled(); return false }
-        let prev = self.store.activePageIndex
-        self.store.setActivePage(targetIndex, onSettled: onSettled)
-        return self.store.activePageIndex != prev
-      },
-      onDissolveStart: { [weak self] in
-        guard let self else { return }
-        let pos = self.store.navigablePagePosition()
-        self.pageHUD.show(
-          pageIndex: pos.index,
-          pageCount: pos.count,
-          pageName: self.store.activePageName,
-          animate: self.store.appearance.animateTransitions,
-          screen: screen
-        )
-      }
-    )
+    transitionToPage(targetIndex, on: screen, direction: direction, showHUD: true)
   }
   @objc private func openGeneralSettings() { showSettings(.general) }
   @objc private func manage() { showSettings(.icons) }
@@ -388,7 +439,10 @@ import SwiftUI
       self.swapMonitor = nil
     }
     if store.swapped && !store.reordering && store.swapAutoReturnSeconds > 0 {
-      swapLastTouch = Date()
+      autoReturnTracker.reset(
+        inMenuBar: isPointInMenuBar(NSEvent.mouseLocation),
+        now: ProcessInfo.processInfo.systemUptime
+      )
       swapIdle = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
         Task { @MainActor in
           guard let self, self.store.swapped, !self.store.reordering,
@@ -396,22 +450,34 @@ import SwiftUI
           else {
             return
           }
-          if Date().timeIntervalSince(self.swapLastTouch)
-            >= TimeInterval(self.store.swapAutoReturnSeconds)
-            && !self.isPointInMenuBar(NSEvent.mouseLocation)
-          {
-            self.barTransition.run(
-              screen: self.item.button?.window?.screen ?? NSScreen.main,
+          let inBar = self.isPointInMenuBar(NSEvent.mouseLocation)
+          let now = ProcessInfo.processInfo.systemUptime
+          if self.autoReturnTracker.shouldTrigger(
+            inMenuBar: inBar,
+            now: now,
+            delay: TimeInterval(self.store.swapAutoReturnSeconds)
+          ) {
+            self.swapIdle?.invalidate()
+            self.swapIdle = nil
+            self.transitionToPage(
+              0,
+              on: self.item.button?.window?.screen ?? NSScreen.main,
               direction: -1,
-              stationaryRightX: self.stationaryRightBoundary(toPage: 0),
-              animate: self.store.appearance.animateTransitions,
-              performSwap: { [weak self] onSettled in
-                guard let self else { onSettled(); return false }
-                let prev = self.store.activePageIndex
-                self.store.setActivePage(0, onSettled: onSettled)
-                return self.store.activePageIndex != prev
+              showHUD: false,
+              shouldCommit: { [weak self] in
+                guard let self else { return false }
+                return !self.isPointInMenuBar(NSEvent.mouseLocation)
+                  && self.store.swapped
+                  && !self.store.reordering
               },
-              onDissolveStart: {}
+              onAbort: { [weak self] in
+                guard let self else { return }
+                self.autoReturnTracker.cancelInFlight(
+                  inMenuBar: self.isPointInMenuBar(NSEvent.mouseLocation),
+                  now: ProcessInfo.processInfo.systemUptime
+                )
+                self.syncSwapMonitor()
+              }
             )
           }
         }
@@ -419,9 +485,10 @@ import SwiftUI
       swapMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) {
         [weak self] _ in
         guard let self else { return }
-        if self.isPointInMenuBar(NSEvent.mouseLocation) {
-          self.swapLastTouch = Date()
-        }
+        self.autoReturnTracker.updatePointer(
+          inMenuBar: self.isPointInMenuBar(NSEvent.mouseLocation),
+          now: ProcessInfo.processInfo.systemUptime
+        )
       }
     }
     updateStatusButton()
@@ -447,7 +514,7 @@ import SwiftUI
   }
 
   private func onWheel(_ event: NSEvent) {
-    guard store.enabled && store.canEnable else { return }
+    guard store.enabled && (store.canEnable || store.swapped) else { return }
     let loc = NSEvent.mouseLocation
     guard let screen = NSScreen.screens.first(where: { $0.frame.contains(loc) })
     else { return }
@@ -456,11 +523,25 @@ import SwiftUI
       loc.x >= f.midX
       && loc.y >= f.maxY - max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
     let dy = Double(event.scrollingDeltaY)
+    guard hit, abs(dy) >= 0.8 else { return }
+    let direction = dy < 0 ? 1 : -1
+    let target: Int
+    if !store.canEnable && store.swapped {
+      target = direction < 0 ? 0 : store.activePageIndex
+    } else {
+      target = store.layout.stepActivePageIndex(
+        from: store.activePageIndex,
+        by: direction,
+        running: Set(store.apps.compactMap(\.bundleIdentifier)),
+        detected: Set(store.entries.map(\.bundle))
+      )
+    }
+    guard target != store.activePageIndex else { return }
     if wheel.accept(
       time: event.timestamp, delta: dy, onBar: hit,
       momentum: !event.momentumPhase.isEmpty)
     {
-      flipPage(on: screen, direction: dy < 0 ? 1 : -1)
+      transitionToPage(target, on: screen, direction: direction, showHUD: true)
     }
   }
 

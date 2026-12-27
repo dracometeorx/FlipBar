@@ -1097,6 +1097,13 @@ struct Layout: Equatable {
     return start
   }
 
+  func normalizedActivePageIndex(
+    _ current: Int, running: Set<String>, detected: Set<String>
+  ) -> Int {
+    guard current > 0, pages.indices.contains(current) else { return 0 }
+    return running.intersection(pages[current].apps).isEmpty ? 0 : current
+  }
+
   // nil means no restriction at all. Never restrict while nothing would be hidden.
   func allowList(
     running: Set<String>, detected: Set<String>, enabled: Bool,
@@ -1105,7 +1112,7 @@ struct Layout: Equatable {
     pageIndex: Int = 0
   ) -> [String]? {
     guard enabled, trusted, !conflict, installed else { return nil }
-    let idx = pages.indices.contains(pageIndex) ? pageIndex : 0
+    let idx = normalizedActivePageIndex(pageIndex, running: running, detected: detected)
     let essentials: Set<String> = [
       Self.own, "com.apple.MenuBarAgent", "com.apple.controlcenter",
       "com.apple.systemuiserver", "com.apple.TextInputMenuAgent",
@@ -1214,6 +1221,43 @@ struct WheelGate {
     guard onBar, !momentum, abs(delta) >= 0.8, time - last > 0.6 else { return false }
     last = time
     return true
+  }
+}
+
+struct AutoReturnTracker: Equatable {
+  private(set) var wasInMenuBar: Bool = true
+  private(set) var leftMenuBarAt: TimeInterval?
+  private(set) var inFlight: Bool = false
+
+  mutating func reset(inMenuBar: Bool, now: TimeInterval) {
+    wasInMenuBar = inMenuBar
+    leftMenuBarAt = inMenuBar ? nil : now
+    inFlight = false
+  }
+
+  mutating func updatePointer(inMenuBar: Bool, now: TimeInterval) {
+    if inMenuBar {
+      wasInMenuBar = true
+      leftMenuBarAt = nil
+    } else if wasInMenuBar || leftMenuBarAt == nil {
+      wasInMenuBar = false
+      leftMenuBarAt = now
+    }
+  }
+
+  mutating func shouldTrigger(inMenuBar: Bool, now: TimeInterval, delay: TimeInterval) -> Bool {
+    guard delay > 0, !inFlight else { return false }
+    updatePointer(inMenuBar: inMenuBar, now: now)
+    guard !inMenuBar, let leftAt = leftMenuBarAt else { return false }
+    if now - leftAt >= delay {
+      inFlight = true
+      return true
+    }
+    return false
+  }
+
+  mutating func cancelInFlight(inMenuBar: Bool, now: TimeInterval) {
+    reset(inMenuBar: inMenuBar, now: now)
   }
 }
 
