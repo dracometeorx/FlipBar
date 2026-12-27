@@ -928,14 +928,6 @@ import Foundation
     }
     check(MenuBarMatting.changedPixelCount(first: base10, second: diff8, pixelCount: 10) == 8)
     check(!MenuBarMatting.imagesAreStable(first: base10, second: diff8, pixelCount: 10))
-    let bgShimmer = [UInt8](repeating: 112, count: 100 * 4)
-    let base100 = [UInt8](repeating: 100, count: 100 * 4)
-    check(MenuBarMatting.iconPixelsAreStable(first: base100, second: bgShimmer, pixelCount: 100))
-    var iconMoved100 = base100
-    for px in 0..<15 {
-      iconMoved100[px * 4] = 250
-    }
-    check(!MenuBarMatting.iconPixelsAreStable(first: base100, second: iconMoved100, pixelCount: 100))
 
     // FocusDatabaseParser tests
     let sampleConfigsJSON = """

@@ -284,8 +284,7 @@ private actor FilterCache {
       }
       self.overlayFilterTask = filterTask
 
-      let drift: CGFloat = (direction >= 0) ? 3.5 : -3.5
-      let stage1Drift: CGFloat = drift * 0.55
+      let drift: CGFloat = (direction >= 0) ? 5.0 : -5.0
       var fadeOutStartTime: CFAbsoluteTime = 0
       var revealing = false
 
@@ -342,71 +341,38 @@ private actor FilterCache {
                 return
               }
 
-              // Brief minimum breath if swap returned unusually fast.
+              // Ensure old icons have cleanly faded out before new icons emerge.
               let elapsed = CFAbsoluteTimeGetCurrent() - fadeOutStartTime
-              if elapsed < 0.08 {
-                let remainingNs = UInt64((0.08 - elapsed) * 1_000_000_000.0)
+              if elapsed < 0.17 {
+                let remainingNs = UInt64((0.17 - elapsed) * 1_000_000_000.0)
                 try? await Task.sleep(nanoseconds: remainingNs)
                 guard gen == self.generation else { return }
               }
 
-              // Stage 2: continuous overlapping handoff from old presentation state into new icons.
-              let curOldY = self.stageView.oldLayer.presentation()?.position.y ?? (centerY + stage1Drift)
-              let curOldOpacity = self.stageView.oldLayer.presentation()?.opacity ?? 0.28
-
+              // Phase 2: fade new transparent icons in with a subtle micro-glide.
               CATransaction.begin()
               CATransaction.setDisableActions(true)
-              self.stageView.oldLayer.removeAllAnimations()
-              self.stageView.oldLayer.position = CGPoint(x: centerX, y: centerY + drift)
-              self.stageView.oldLayer.opacity = 0.0
               self.stageView.newLayer.contents = newIcons
               self.stageView.newLayer.position = CGPoint(x: centerX, y: centerY)
               self.stageView.newLayer.opacity = 1.0
               CATransaction.commit()
 
-              let now = CACurrentMediaTime()
-              let outTiming = CAMediaTimingFunction(name: .easeOut)
-              let inTiming = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-
               CATransaction.begin()
-              CATransaction.setAnimationDuration(0.25)
+              CATransaction.setAnimationDuration(0.20)
+              CATransaction.setAnimationTimingFunction(
+                CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0))
               CATransaction.setCompletionBlock { [weak self] in
                 Task { @MainActor in
                   guard let self, gen == self.generation else { return }
                   self.clearOverlay()
                 }
               }
-
-              let oldPos = CABasicAnimation(keyPath: "position.y")
-              oldPos.fromValue = curOldY
-              oldPos.toValue = centerY + drift
-              oldPos.duration = 0.11
-              oldPos.timingFunction = outTiming
-
-              let oldAlpha = CABasicAnimation(keyPath: "opacity")
-              oldAlpha.fromValue = curOldOpacity
-              oldAlpha.toValue = 0.0
-              oldAlpha.duration = 0.11
-              oldAlpha.timingFunction = outTiming
-
               let newPos = CABasicAnimation(keyPath: "position.y")
               newPos.fromValue = centerY - drift
               newPos.toValue = centerY
-              newPos.duration = 0.22
-              newPos.beginTime = now + 0.03
-              newPos.fillMode = .backwards
-              newPos.timingFunction = inTiming
-
               let newAlpha = CABasicAnimation(keyPath: "opacity")
               newAlpha.fromValue = 0.0
               newAlpha.toValue = 1.0
-              newAlpha.duration = 0.22
-              newAlpha.beginTime = now + 0.03
-              newAlpha.fillMode = .backwards
-              newAlpha.timingFunction = inTiming
-
-              self.stageView.oldLayer.add(oldPos, forKey: "glideOutPos")
-              self.stageView.oldLayer.add(oldAlpha, forKey: "fadeOutAlpha")
               self.stageView.newLayer.add(newPos, forKey: "glideInPos")
               self.stageView.newLayer.add(newAlpha, forKey: "fadeInAlpha")
               CATransaction.commit()
@@ -466,7 +432,7 @@ private actor FilterCache {
 
       // Step C: trigger real assertion swap behind the overlay.
       let changed = performSwap {
-        beginReveal(120_000_000)
+        beginReveal(90_000_000)
       }
       if !changed {
         filterTask.cancel()
@@ -475,26 +441,26 @@ private actor FilterCache {
       }
 
       if useTransparentMatting {
-        // Stage 1: trigger HUD & graceful partial recession (no empty blank void while settling).
+        // Trigger HUD & Phase 1 fade-out immediately to hide swap/settle latency.
         onDissolveStart()
         fadeOutStartTime = CFAbsoluteTimeGetCurrent()
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        self.stageView.oldLayer.position = CGPoint(x: centerX, y: centerY + stage1Drift)
-        self.stageView.oldLayer.opacity = 0.28
+        self.stageView.oldLayer.position = CGPoint(x: centerX, y: centerY + drift)
+        self.stageView.oldLayer.opacity = 0.0
         CATransaction.commit()
 
         CATransaction.begin()
-        CATransaction.setAnimationDuration(0.42)
+        CATransaction.setAnimationDuration(0.20)
         CATransaction.setAnimationTimingFunction(
-          CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0))
+          CAMediaTimingFunction(controlPoints: 0.4, 0.0, 0.2, 1.0))
         let oldPos = CABasicAnimation(keyPath: "position.y")
         oldPos.fromValue = centerY
-        oldPos.toValue = centerY + stage1Drift
+        oldPos.toValue = centerY + drift
         let oldAlpha = CABasicAnimation(keyPath: "opacity")
         oldAlpha.fromValue = 1.0
-        oldAlpha.toValue = 0.28
+        oldAlpha.toValue = 0.0
         self.stageView.oldLayer.add(oldPos, forKey: "glideOutPos")
         self.stageView.oldLayer.add(oldAlpha, forKey: "fadeOutAlpha")
         CATransaction.commit()
@@ -596,11 +562,11 @@ private actor FilterCache {
       }
       let bytes = renderRGBA(img, preferredSpace: preferredSpace)?.bytes
       if let prevBytes, let bytes, img.width * img.height == pixelCount {
-        let stable = MenuBarMatting.iconPixelsAreStable(
+        let stable = MenuBarMatting.imagesAreStable(
           first: prevBytes, second: bytes, pixelCount: pixelCount)
         let changedFromOld: Bool
         if let oldBytes {
-          changedFromOld = !MenuBarMatting.iconPixelsAreStable(
+          changedFromOld = !MenuBarMatting.imagesAreStable(
             first: oldBytes, second: bytes, pixelCount: pixelCount)
         } else {
           changedFromOld = true
