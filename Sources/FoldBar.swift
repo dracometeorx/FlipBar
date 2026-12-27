@@ -527,9 +527,9 @@ import SwiftUI
     let direction = dy < 0 ? 1 : -1
     let target: Int
     if !store.canEnable && store.swapped {
-      target = direction < 0 ? 0 : store.activePageIndex
+      target = 0
     } else {
-      target = store.layout.stepActivePageIndex(
+      target = store.layout.cycledActivePageIndex(
         from: store.activePageIndex,
         by: direction,
         running: Set(store.apps.compactMap(\.bundleIdentifier)),

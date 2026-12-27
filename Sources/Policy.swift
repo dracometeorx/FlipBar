@@ -1097,6 +1097,19 @@ struct Layout: Equatable {
     return start
   }
 
+  func cycledActivePageIndex(
+    from current: Int, by delta: Int, running: Set<String>, detected: Set<String>
+  ) -> Int {
+    let navigable = navigablePageIndices(running: running, detected: detected)
+    guard navigable.count > 1, delta != 0 else { return navigable.first ?? 0 }
+    let step = delta > 0 ? 1 : -1
+    if let pos = navigable.firstIndex(of: current) {
+      let nextPos = (pos + step + navigable.count) % navigable.count
+      return navigable[nextPos]
+    }
+    return step > 0 ? navigable[1] : navigable[navigable.count - 1]
+  }
+
   func normalizedActivePageIndex(
     _ current: Int, running: Set<String>, detected: Set<String>
   ) -> Int {
