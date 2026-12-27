@@ -451,25 +451,24 @@ enum MenuAccess {
       AXUIElementSetMessagingTimeout(ccItem, 1.2)
       let opened = AXUIElementPerformAction(ccItem, kAXPressAction as CFString) == .success
       if opened {
-        for attempt in 0..<25 {
-          usleep(20_000)
-          guard let win = controlCenterWindows().first else { continue }
-          if let trigger = findFocusDetailsTrigger(in: win) {
-            usleep(70_000)
-            AXUIElementSetMessagingTimeout(trigger.element, 1.2)
-            if AXUIElementPerformAction(trigger.element, trigger.action as CFString) == .success {
-              return true
+        for attempt in 0..<60 {
+          if let win = controlCenterWindows().first {
+            if let trigger = findFocusDetailsTrigger(in: win) {
+              AXUIElementSetMessagingTimeout(trigger.element, 1.2)
+              if AXUIElementPerformAction(trigger.element, trigger.action as CFString) == .success {
+                return true
+              }
+              break
             }
-            break
-          }
-          if attempt >= 6, let module = findFocusModuleGroup(in: win) {
-            usleep(70_000)
-            AXUIElementSetMessagingTimeout(module, 1.2)
-            if AXUIElementPerformAction(module, kAXPressAction as CFString) == .success {
-              return true
+            if attempt >= 16, let module = findFocusModuleGroup(in: win) {
+              AXUIElementSetMessagingTimeout(module, 1.2)
+              if AXUIElementPerformAction(module, kAXPressAction as CFString) == .success {
+                return true
+              }
+              break
             }
-            break
           }
+          usleep(5_000)
         }
         return true
       }
