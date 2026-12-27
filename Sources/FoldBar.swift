@@ -323,16 +323,8 @@ import SwiftUI
         focusItem = target
       }
       if let button = target.button {
-        let config = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .medium)
-        let image =
-          NSImage(
-            systemSymbolName: store.focusInfo.symbolName,
-            accessibilityDescription: store.focusInfo.displayLabel
-          )?.withSymbolConfiguration(config)
-          ?? NSImage(systemSymbolName: "moon.fill", accessibilityDescription: "专注模式")?
-          .withSymbolConfiguration(config)
-        image?.isTemplate = true
-        button.image = image
+        button.image = FocusSymbolRenderer.image(
+          for: store.focusInfo, pointSize: 13.5, weight: .medium)
         button.title = ""
         button.imagePosition = .imageOnly
         button.toolTip =

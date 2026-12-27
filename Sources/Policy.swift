@@ -1327,6 +1327,14 @@ enum FocusClassifier {
     return ""
   }
 
+  static func publicFallbackSymbol(for rawSymbol: String, modeName: String) -> String {
+    let lower = rawSymbol.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if lower.contains("lanyardcard") { return "lanyardcard.fill" }
+    if lower.contains("mindfulness") { return "figure.mind.and.body" }
+    if lower.contains("reduce.interruptions") { return "sparkles" }
+    return symbolName(for: modeName)
+  }
+
   static func symbolName(for modeName: String) -> String {
     let lower = modeName.lowercased()
     for entry in knownModes {

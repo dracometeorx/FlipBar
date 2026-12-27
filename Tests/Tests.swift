@@ -1058,6 +1058,15 @@ import Foundation
     check(
       fallbackNil.isActive && fallbackNil.modeName == "专注模式"
         && fallbackNil.symbolName == "moon.fill")
+    check(
+      FocusClassifier.publicFallbackSymbol(for: "person.lanyardcard.fill", modeName: "工作")
+        == "lanyardcard.fill")
+    check(
+      FocusClassifier.publicFallbackSymbol(for: "apple.mindfulness", modeName: "正念")
+        == "figure.mind.and.body")
+    check(
+      FocusClassifier.publicFallbackSymbol(for: "unknown.private.glyph", modeName: "睡眠")
+        == "bed.double.fill")
 
     print(
       "\(n) checks passed. MenuBarClientCore configuration only (no activation): \(FBVisibility.checkConfiguration())"

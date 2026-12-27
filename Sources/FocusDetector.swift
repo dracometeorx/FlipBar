@@ -1,16 +1,8 @@
 import AppKit
 import Foundation
-import Intents
-
-enum FocusPermissionState: Equatable {
-  case notDetermined
-  case authorized
-  case denied
-}
 
 struct FocusProbeResult: Equatable {
   let info: FocusInfo
-  let focusStatusAuth: FocusPermissionState
   let fullDiskAccessGranted: Bool
   let activeTier: String
 }
@@ -19,51 +11,6 @@ enum FocusDetector {
   private static var dbDirectory: URL {
     FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Library/DoNotDisturb/DB", isDirectory: true)
-  }
-
-  static func focusStatusAuthorization() -> FocusPermissionState {
-    switch INFocusStatusCenter.default.authorizationStatus {
-    case .authorized:
-      return .authorized
-    case .notDetermined:
-      return .notDetermined
-    case .denied, .restricted:
-      return .denied
-    @unknown default:
-      return .denied
-    }
-  }
-
-  static func requestFocusStatusAuthorization(
-    completion: @escaping @Sendable (FocusPermissionState) -> Void
-  ) {
-    let current = focusStatusAuthorization()
-    if current == .denied {
-      if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Focus")
-      {
-        NSWorkspace.shared.open(url)
-      }
-      DispatchQueue.main.async {
-        completion(.denied)
-      }
-      return
-    }
-    INFocusStatusCenter.default.requestAuthorization { status in
-      let mapped: FocusPermissionState
-      switch status {
-      case .authorized:
-        mapped = .authorized
-      case .notDetermined:
-        mapped = .notDetermined
-      case .denied, .restricted:
-        mapped = .denied
-      @unknown default:
-        mapped = .denied
-      }
-      DispatchQueue.main.async {
-        completion(mapped)
-      }
-    }
   }
 
   static func openFullDiskAccessSettings() {
@@ -81,19 +28,14 @@ enum FocusDetector {
     let configurationsData = try? Data(contentsOf: configurationsURL)
     let fdaGranted = (assertionsData != nil || configurationsData != nil)
 
-    let auth = focusStatusAuthorization()
-    let inFocused = (auth == .authorized) && (INFocusStatusCenter.default.focusStatus.isFocused == true)
-
     if fdaGranted {
       let parsed = FocusDatabaseParser.parse(
         assertionsData: assertionsData,
-        configurationsData: configurationsData,
-        fallbackIsFocused: inFocused
+        configurationsData: configurationsData
       )
       if parsed.isActive {
         return FocusProbeResult(
           info: parsed,
-          focusStatusAuth: auth,
           fullDiskAccessGranted: true,
           activeTier: "精准识别（完全磁盘访问）"
         )
@@ -102,42 +44,14 @@ enum FocusDetector {
       if axInfo.isActive {
         return FocusProbeResult(
           info: axInfo,
-          focusStatusAuth: auth,
           fullDiskAccessGranted: true,
           activeTier: "辅助功能回退"
         )
       }
       return FocusProbeResult(
         info: .inactive,
-        focusStatusAuth: auth,
         fullDiskAccessGranted: true,
         activeTier: "精准识别（完全磁盘访问）"
-      )
-    }
-
-    if auth == .authorized {
-      if inFocused {
-        return FocusProbeResult(
-          info: FocusInfo(isActive: true, modeName: "专注模式", symbolName: "moon.fill"),
-          focusStatusAuth: auth,
-          fullDiskAccessGranted: false,
-          activeTier: "基础识别（系统专注状态）"
-        )
-      }
-      let axInfo = MenuAccess.scanFocus()
-      if axInfo.isActive {
-        return FocusProbeResult(
-          info: axInfo,
-          focusStatusAuth: auth,
-          fullDiskAccessGranted: false,
-          activeTier: "辅助功能回退"
-        )
-      }
-      return FocusProbeResult(
-        info: .inactive,
-        focusStatusAuth: auth,
-        fullDiskAccessGranted: false,
-        activeTier: "基础识别（系统专注状态）"
       )
     }
 
@@ -145,16 +59,54 @@ enum FocusDetector {
     if axInfo.isActive {
       return FocusProbeResult(
         info: axInfo,
-        focusStatusAuth: auth,
         fullDiskAccessGranted: false,
         activeTier: "辅助功能回退"
       )
     }
     return FocusProbeResult(
       info: .inactive,
-      focusStatusAuth: auth,
       fullDiskAccessGranted: false,
       activeTier: "未授权"
     )
+  }
+}
+
+enum FocusSymbolRenderer {
+  private static let privateSymbolSelector = NSSelectorFromString("imageWithPrivateSystemSymbolName:")
+
+  static func image(
+    for info: FocusInfo,
+    pointSize: CGFloat = 13.5,
+    weight: NSFont.Weight = .medium
+  ) -> NSImage {
+    let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+    let label = info.displayLabel
+    let resolved =
+      loadSymbol(info.symbolName, description: label)
+      ?? loadSymbol(
+        FocusClassifier.publicFallbackSymbol(for: info.symbolName, modeName: info.modeName),
+        description: label)
+      ?? NSImage(systemSymbolName: "moon.fill", accessibilityDescription: label)
+      ?? NSImage()
+    let styled = resolved.withSymbolConfiguration(config) ?? resolved
+    styled.accessibilityDescription = label
+    styled.isTemplate = true
+    return styled
+  }
+
+  private static func loadSymbol(_ name: String, description: String) -> NSImage? {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    if let pub = NSImage(systemSymbolName: trimmed, accessibilityDescription: description) {
+      return pub
+    }
+    if NSImage.responds(to: privateSymbolSelector),
+      let raw = NSImage.perform(privateSymbolSelector, with: trimmed)?.takeUnretainedValue() as? NSImage
+    {
+      let copy = (raw.copy() as? NSImage) ?? raw
+      copy.accessibilityDescription = description
+      return copy
+    }
+    return nil
   }
 }

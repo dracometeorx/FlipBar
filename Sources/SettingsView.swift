@@ -450,23 +450,11 @@ struct SettingsView: View {
             .toggleStyle(.switch)
             Divider()
             diagnosticRow(
-              title: "专注状态权限（基础代显）",
-              ok: store.focusStatusAuth == .authorized,
-              status: store.focusStatusAuth == .authorized
-                ? "已授权（可检测勿扰/专注开关）"
-                : "未授权（点击授权即可代显月亮图标）",
-              actionTitle: store.focusStatusAuth == .authorized
-                ? nil : (store.focusStatusAuth == .denied ? "打开设置" : "前往授权"),
-              action: store.focusStatusAuth == .authorized
-                ? nil : { store.requestFocusStatusAuthorization() }
-            )
-            Divider()
-            diagnosticRow(
-              title: "完全磁盘访问（精准图标 · 可选）",
+              title: "完全磁盘访问（读取专注模式）",
               ok: store.fullDiskAccessGranted,
               status: store.fullDiskAccessGranted
-                ? "已授权（精准还原工作/睡眠/自定义图标）"
-                : "未授权（授权后可区分工作、自定义图标与名称）",
+                ? "已授权（精准还原勿扰/工作/睡眠/自定义图标）"
+                : "未授权（收纳时需此权限读取系统专注状态与图标）",
               actionTitle: store.fullDiskAccessGranted ? nil : "打开设置",
               action: store.fullDiskAccessGranted
                 ? nil : { store.openFullDiskAccessSettings() }
@@ -481,9 +469,12 @@ struct SettingsView: View {
               Spacer()
               if store.focusInfo.isActive {
                 HStack(spacing: 5) {
-                  Image(systemName: store.focusInfo.symbolName)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
+                  Image(
+                    nsImage: FocusSymbolRenderer.image(
+                      for: store.focusInfo, pointSize: 13, weight: .medium)
+                  )
+                  .renderingMode(.template)
+                  .foregroundStyle(Color.accentColor)
                   Text(store.focusInfo.displayLabel)
                     .font(.callout)
                     .foregroundStyle(Color.primary)

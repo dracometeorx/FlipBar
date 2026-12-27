@@ -24,7 +24,6 @@ import SwiftUI
   @Published var trusted = MenuAccess.trusted()
   @Published var screenCaptureGranted = MenuBarSlideTransition.screenCaptureGranted()
   @Published var focusInfo: FocusInfo = .inactive
-  @Published var focusStatusAuth: FocusPermissionState = FocusDetector.focusStatusAuthorization()
   @Published var fullDiskAccessGranted: Bool = false
   @Published var focusDetectionTier: String = "未授权"
   @Published var scanning = false
@@ -259,9 +258,6 @@ import SwiftUI
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         self.scanningFocus = false
-        if self.focusStatusAuth != result.focusStatusAuth {
-          self.focusStatusAuth = result.focusStatusAuth
-        }
         if self.fullDiskAccessGranted != result.fullDiskAccessGranted {
           self.fullDiskAccessGranted = result.fullDiskAccessGranted
         }
@@ -272,14 +268,6 @@ import SwiftUI
           self.focusInfo = result.info
           self.focusChanged()
         }
-      }
-    }
-  }
-
-  func requestFocusStatusAuthorization() {
-    FocusDetector.requestFocusStatusAuthorization { [weak self] _ in
-      Task { @MainActor in
-        self?.refreshFocus()
       }
     }
   }
