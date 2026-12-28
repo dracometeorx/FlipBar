@@ -299,8 +299,152 @@ import Foundation
     let decodedSnap = try! JSONDecoder().decode(LayoutSnapshot.self, from: legacyJSON)
     check(decodedSnap.alwaysVisibleItemOrder.isEmpty)
     check(decodedSnap.pages[0].itemOrder.isEmpty)
+    check(decodedSnap.ownIconPlacement == .alwaysVisible)
     let decodedLayout = Layout(snapshot: decodedSnap)
     check(decodedLayout.alwaysVisible == ["pin"] && decodedLayout.pages[1].apps == ["b"])
+
+    // The standalone Weather login item follows the same rules as a managed app.
+    let weather = "com.apple.weather.menu"
+    for id in [weather, weather.uppercased()] {
+      check(Layout.eligible(id))
+      check(!SystemItemInfo.isSystemOrOwn(bundle: id))
+      check(!SystemItemInfo.isSystemOrOwn(key: "\(id)::id:Temperature"))
+    }
+    for id in [
+      Layout.own, "com.apple.clock", "com.apple.extra", "com.apple.MenuBarAgent",
+      "com.apple.controlcenter", "com.apple.TextInputMenuAgent", "com.apple.systemuiserver",
+      "com.apple.weather", "com.apple.weather.menu.helper", "COM.APPLE.CLOCK",
+    ] {
+      check(!Layout.eligible(id))
+      check(SystemItemInfo.isSystemOrOwn(bundle: id))
+    }
+    let weatherItem = ItemDescriptor(
+      key: weather, bundle: weather, name: "Weather", subLabel: "", frame: nil)
+    var weatherLayout = Layout(["secondary"])
+    let third = weatherLayout.addPage()
+    weatherLayout.assign("third", to: .page(third))
+    func weatherAllowed(_ page: Int) -> Bool {
+      let allowed = weatherLayout.allowList(
+        running: [weather, "primary", "secondary", "third", "com.apple.clock"],
+        detected: [], enabled: true, trusted: true, conflict: false, installed: true,
+        stickyAllowed: [weather], pageIndex: page)!
+      check(allowed.contains("com.apple.clock") && allowed.contains(Layout.own))
+      return allowed.contains(weather)
+    }
+    check(weatherLayout.bucket(of: weather) == .page(0))
+    check(!weatherLayout.isExplicitlyAssigned(weather) && !weatherLayout.isPinnedKey(weather))
+    check(weatherLayout.changingBundles(fromPage: 0, toPage: 1).contains(weather))
+    check(weatherAllowed(0) && !weatherAllowed(1) && !weatherAllowed(third))
+    weatherLayout.dropItem(
+      weather, from: .page(0), into: .page(1), before: "secondary", liveItems: [weatherItem])
+    check(weatherLayout.resolvedItemOrder(for: .page(1), liveItems: []).first == weather)
+    check(!weatherAllowed(0) && weatherAllowed(1) && !weatherAllowed(third))
+    weatherLayout.assign(weather, to: .page(third))
+    check(!weatherAllowed(0) && !weatherAllowed(1) && weatherAllowed(third))
+    check(weatherLayout.changingBundles(fromPage: 1, toPage: third).contains(weather))
+    weatherLayout.dropItem(weather, into: .alwaysVisible, before: nil, liveItems: [weatherItem])
+    check(weatherLayout.isPinnedKey(weather))
+    check(weatherAllowed(0) && weatherAllowed(1) && weatherAllowed(third))
+    weatherLayout.dropItem(
+      weather, from: .alwaysVisible, into: .alwaysHidden, before: nil, liveItems: [weatherItem])
+    check(!weatherAllowed(0) && !weatherAllowed(1) && !weatherAllowed(third))
+    check(Layout(snapshot: weatherLayout.snapshot).bucket(of: weather) == .alwaysHidden)
+
+    // Placement is independent of whether the NSStatusItem currently has a frame.
+    let own = Layout.own
+    var ownLayout = Layout([])
+    func ownOrder(_ bucket: IconBucket) -> [String] {
+      ownLayout.resolvedItemOrder(for: bucket, liveItems: [])
+    }
+    func roundTrip(_ layout: Layout) -> Layout {
+      let data = try! JSONEncoder().encode(layout.snapshot)
+      return Layout(snapshot: try! JSONDecoder().decode(LayoutSnapshot.self, from: data))
+    }
+    check(ownLayout.ownIconBucket() == .alwaysVisible && ownLayout.isPinnedKey(own))
+    let systemKey = "com.apple.controlcenter::id:WiFi"
+    let buckets: [IconBucket] = [.alwaysVisible, .page(0), .page(1), .alwaysHidden]
+    for source in buckets {
+      for target in buckets {
+        check(ownLayout.canDrop(own, from: source, into: target))
+        check(ownLayout.canDrop(systemKey, from: source, into: target)
+          == (source == target && source != .alwaysHidden))
+      }
+    }
+    check(!ownLayout.canDrop(own, from: .alwaysVisible, into: .page(99)))
+    check(ownOrder(.alwaysVisible) == [own] && ownOrder(.alwaysHidden).isEmpty)
+    check(ownOrder(.page(0)) == [own] && ownOrder(.page(1)) == [own])
+    check(roundTrip(ownLayout) == ownLayout)
+    ownLayout.setItemOrder([own], for: .alwaysVisible)
+    ownLayout.setItemOrder([own], for: .page(0))
+    ownLayout.setItemOrder([own], for: .page(1))
+    ownLayout.setOwnIconPlacement(.page("page-2"))
+    check(ownLayout.ownIconBucket() == .page(1) && !ownLayout.isPinnedKey(own))
+    check(ownLayout.isPinnedKey("com.apple.controlcenter::id:WiFi"))
+    check(ownLayout.alwaysVisibleItemOrder.isEmpty && ownLayout.pages[0].itemOrder.isEmpty)
+    check(ownOrder(.alwaysVisible).isEmpty && ownOrder(.alwaysHidden).isEmpty)
+    check(ownOrder(.page(0)).isEmpty && ownOrder(.page(1)) == [own])
+    check(roundTrip(ownLayout) == ownLayout)
+    check(ownLayout.hasAnyHiddenApps(running: [], detected: []))
+    check(ownLayout.navigablePageIndices(running: [], detected: []) == [0, 1])
+    check(ownLayout.nextActivePageIndex(from: 0, running: [], detected: []) == 1)
+    check(ownLayout.normalizedActivePageIndex(1, running: [], detected: []) == 1)
+    ownLayout.setOwnIconPlacement(.alwaysHidden)
+    check(!ownLayout.isPinnedKey(own) && ownLayout.ownIconBucket() == .alwaysHidden)
+    check(ownOrder(.alwaysVisible).isEmpty && ownOrder(.alwaysHidden) == [own])
+    check(ownOrder(.page(0)).isEmpty && ownOrder(.page(1)).isEmpty)
+    check(ownLayout.pages[1].itemOrder.isEmpty && roundTrip(ownLayout) == ownLayout)
+    ownLayout.setOwnIconPlacement(.page("missing"))
+    check(ownLayout.ownIconPlacement == .alwaysVisible)
+    ownLayout.setItemOrder([own], for: .alwaysHidden)
+    check(ownLayout.ownIconPlacement == .alwaysHidden)
+    ownLayout.setItemOrder([own], for: .page(1))
+    check(ownLayout.ownIconPlacement == .page("page-2"))
+    ownLayout.setItemOrder([own], for: .alwaysVisible)
+    check(ownLayout.ownIconPlacement == .alwaysVisible)
+
+    ownLayout.assign("p", to: .alwaysVisible)
+    ownLayout.assign("a", to: .page(0))
+    ownLayout.assign("b", to: .page(1))
+    ownLayout.assign("h", to: .alwaysHidden)
+    ownLayout.dropItem(own, from: .alwaysVisible, into: .page(1), before: "b", liveItems: [])
+    check(ownOrder(.page(1)) == [own, "b", "p"] && ownOrder(.alwaysVisible) == ["p"])
+    ownLayout.moveItem(own, in: .page(1), liveItems: [], by: 1)
+    check(ownOrder(.page(1)) == ["b", own, "p"])
+    ownLayout.dropItem(own, from: .page(1), into: .page(0), before: "p", liveItems: [])
+    check(ownOrder(.page(0)) == ["a", own, "p"] && ownOrder(.page(1)) == ["b", "p"])
+    ownLayout.dropItem(own, from: .page(0), into: .alwaysHidden, before: "h", liveItems: [])
+    check(ownOrder(.alwaysHidden) == [own, "h"] && roundTrip(ownLayout) == ownLayout)
+    ownLayout.moveItem(own, in: .alwaysHidden, liveItems: [], by: 1)
+    check(ownOrder(.alwaysHidden) == ["h", own])
+    ownLayout.dropItem(own, from: .alwaysHidden, into: .alwaysVisible, before: "p", liveItems: [])
+    check(ownOrder(.alwaysVisible) == [own, "p"] && ownOrder(.alwaysHidden) == ["h"])
+    ownLayout.dropItem(own, from: .page(0), into: .page(0), before: "a", liveItems: [])
+    check(ownLayout.isPinnedKey(own) && ownOrder(.page(0)).first == own)
+    ownLayout.dropItem(own, from: .page(0), into: .page(1), before: "b", liveItems: [])
+    check(ownLayout.ownIconPlacement == .page("page-2") && ownOrder(.page(1)).first == own)
+    check(!ownLayout.allExplicitIDs().contains(own))
+    for placement in [OwnIconPlacement.alwaysVisible, .page("page-2"), .alwaysHidden] {
+      ownLayout.setOwnIconPlacement(placement)
+      for page in [0, 1] {
+        let ids = ownLayout.allowList(
+          running: ["a", "b", "h"], detected: [], enabled: true, trusted: true,
+          conflict: false, installed: true, pageIndex: page)
+        check(ids?.contains(own) == true)
+      }
+    }
+    let customPage = ownLayout.addPage()
+    let customID = ownLayout.pages[customPage].id
+    ownLayout.setOwnIconPlacement(.page(customID))
+    ownLayout.renamePage(at: customPage, to: "Work")
+    ownLayout.removePage(at: 1)
+    check(ownLayout.ownIconPlacement == .page(customID) && ownLayout.ownIconBucket() == .page(1))
+    ownLayout.addPage()
+    ownLayout.removePage(at: 1)
+    check(ownLayout.ownIconPlacement == .page("page-1"))
+    ownLayout.addPage()
+    let fallbackID = ownLayout.pages[1].id
+    ownLayout.removePage(at: 0)
+    check(ownLayout.ownIconPlacement == .page(fallbackID) && ownLayout.ownIconBucket() == .page(0))
 
     // Interleaved multi-icon ordering & cleanup
     var il = Layout(["eu.exelban.Stats", "com.follow.clash"])
@@ -322,7 +466,7 @@ import Foundation
     il.moveItem(clashItem.key, in: .page(1), liveItems: liveAll, by: -1)
     check(
       il.resolvedItemOrder(for: .page(1), liveItems: liveAll) == [
-        statsNet.key, clashItem.key, statsDisk.key, statsBat.key,
+        statsNet.key, clashItem.key, statsDisk.key, statsBat.key, own,
       ])
     // Assign pinned app and verify desiredItemOrder puts alwaysVisible on the right
     il.assign("pin.app", to: .alwaysVisible)
@@ -332,11 +476,11 @@ import Foundation
     let desiredInterleaved = il.desiredItemOrder(forPage: 1, liveItems: liveAll + [pinDesc])
     check(
       desiredInterleaved == [
-        statsNet.key, clashItem.key, statsDisk.key, statsBat.key, pinDesc.key,
+        statsNet.key, clashItem.key, statsDisk.key, statsBat.key, pinDesc.key, own,
       ])
     // Re-assigning Stats clears its sub-item keys from page(1)
     il.assign("eu.exelban.Stats", to: .page(0))
-    check(il.pages[1].itemOrder == [clashItem.key])
+    check(il.pages[1].itemOrder == [clashItem.key, own])
 
     // Multi-icon planner convergence simulation
     var sim = [
@@ -379,10 +523,10 @@ import Foundation
 
     // Intra-strip reorder: move C before A -> [C, A, B]
     dl.dropItem("app.c", into: .page(1), before: "app.a", liveItems: dropLive)
-    check(dl.resolvedItemOrder(for: .page(1), liveItems: dropLive) == ["app.c", "app.a", "app.b"])
+    check(dl.resolvedItemOrder(for: .page(1), liveItems: dropLive) == ["app.c", "app.a", "app.b", own])
     // Intra-strip reorder: move C to trailing end (before: nil) -> [A, B, C]
     dl.dropItem("app.c", into: .page(1), before: nil, liveItems: dropLive)
-    check(dl.resolvedItemOrder(for: .page(1), liveItems: dropLive) == ["app.a", "app.b", "app.c"])
+    check(dl.resolvedItemOrder(for: .page(1), liveItems: dropLive) == ["app.a", "app.b", own, "app.c"])
     // Intra-strip reorder on implicit Page 1 apps
     dl.dropItem("app.u2", into: .page(0), before: "app.u1", liveItems: dropLive)
     check(dl.pages[0].apps.prefix(2) == ["app.u2", "app.u1"])
@@ -391,20 +535,20 @@ import Foundation
     check(dl.bucket(of: "app.u1") == .page(1))
     check(
       dl.resolvedItemOrder(for: .page(1), liveItems: dropLive) == [
-        "app.a", "app.u1", "app.b", "app.c",
+        "app.a", "app.u1", "app.b", own, "app.c",
       ])
     // Cross-strip drop of a multi-icon Stats sub-item migrates all sibling sub-items together
     dl.dropItem(statsDisk.key, into: .page(1), before: "app.b", liveItems: dropLive)
     check(dl.bucket(of: "eu.exelban.Stats") == .page(1))
     check(
       dl.resolvedItemOrder(for: .page(1), liveItems: dropLive) == [
-        "app.a", "app.u1", statsNet.key, statsDisk.key, statsBat.key, "app.b", "app.c",
+        "app.a", "app.u1", statsNet.key, statsDisk.key, statsBat.key, "app.b", own, "app.c",
       ])
     // Intra-strip drop of a single Stats sub-item interleaves ONLY that sub-item
     dl.dropItem(statsNet.key, into: .page(1), before: "app.c", liveItems: dropLive)
     check(
       dl.resolvedItemOrder(for: .page(1), liveItems: dropLive) == [
-        "app.a", "app.u1", statsDisk.key, statsBat.key, "app.b", statsNet.key, "app.c",
+        "app.a", "app.u1", statsDisk.key, statsBat.key, "app.b", own, statsNet.key, "app.c",
       ])
     // Cross-strip drop into alwaysVisible & alwaysHidden
     dl.dropItem("app.a", into: .alwaysVisible, before: nil, liveItems: dropLive)
@@ -557,12 +701,15 @@ import Foundation
       sl.resolvedItemOrder(for: .alwaysVisible, liveItems: sysLive) == [
         sysFoldBar.key, sysInput.key, sysBattery.key, pinnedStats.key, sysWiFi.key,
       ])
-    // Refuse dragging system items or FoldBar out of alwaysVisible
+    // Only FoldBar can leave the pinned strip among system descriptors.
     sl.dropItem(sysBattery.key, into: .page(1), before: nil, liveItems: sysLive)
+    sl.dropItem(sysBattery.key, from: .alwaysVisible, into: .alwaysHidden, before: nil, liveItems: sysLive)
+    check(sl.resolvedItemOrder(for: .alwaysHidden, liveItems: sysLive).isEmpty)
     sl.dropItem(sysFoldBar.key, into: .alwaysHidden, before: nil, liveItems: sysLive)
+    check(sl.resolvedItemOrder(for: .alwaysHidden, liveItems: sysLive) == [own])
     check(
       sl.resolvedItemOrder(for: .alwaysVisible, liveItems: sysLive) == [
-        sysFoldBar.key, sysInput.key, sysBattery.key, pinnedStats.key, sysWiFi.key,
+        sysInput.key, sysBattery.key, pinnedStats.key, sysWiFi.key,
       ])
     // Planner moves Stats to the right of Battery when Stats is currently left of Battery
     let curSys = [
@@ -760,6 +907,25 @@ import Foundation
       noPinLayout.changingRightEdgeX(
         fromPage: 0, toPage: 1, liveItems: [eOneDrive, eClash]
       ) == nil)
+
+    // A page-only FoldBar must never be cropped out by a stale pinned boundary.
+    var ownEdge = Layout([])
+    ownEdge.setOwnIconPlacement(.page("page-2"))
+    ownEdge.setItemOrder([own, eBat.key, eWiFi.key], for: .page(1))
+    let ownRight = ItemDescriptor(
+      key: own, bundle: own, name: "FoldBar", subLabel: "",
+      frame: CGRect(x: 1150, y: 4, width: 26, height: 24), isSystem: true)
+    for (old, new) in [(0, 1), (1, 0)] {
+      check(ownEdge.changingBundles(fromPage: old, toPage: new).contains(own))
+      check(ownEdge.changingRightEdgeX(
+        fromPage: old, toPage: new, liveItems: [eBat, eWiFi, ownRight]) == nil)
+      check(ownEdge.changingRightEdgeX(
+        fromPage: old, toPage: new, liveItems: [eBat, eWiFi, sysFoldBar]) == 1103)
+    }
+    ownEdge.setOwnIconPlacement(.alwaysHidden)
+    check(!ownEdge.changingBundles(fromPage: 0, toPage: 1).contains(own))
+    check(ownEdge.changingRightEdgeX(
+      fromPage: 0, toPage: 1, liveItems: [eBat, eWiFi, ownRight]) == 1103)
 
     // Wheel gate tests
     var wheel = WheelGate()

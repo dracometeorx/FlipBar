@@ -363,21 +363,39 @@ struct SettingsView: View {
             )
             .toggleStyle(.switch)
             Divider()
-            VStack(alignment: .leading, spacing: 4) {
-              Toggle(
-                "隐藏 FoldBar 自身菜单栏图标（不占栏位，仅滚轮翻页）",
-                isOn: Binding(
-                  get: { store.appearance.hideMenuBarIcon }, set: store.setHideMenuBarIcon)
-              )
-              .toggleStyle(.switch)
-              Text("开启后顶部不占栏位，仅通过滚轮翻页；随时可从聚焦搜索（Spotlight）或「应用程序」打开 FoldBar 进入设置。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
+            ownIconSettings
           }
         }
       }
+    }
+  }
+
+  private var ownIconSettings: some View {
+    let pages = store.layout.pages
+    let placement = Binding(
+      get: { store.layout.ownIconPlacement }, set: store.setOwnIconPlacement)
+    let pageMode: OwnIconPlacement = {
+      if case .page = placement.wrappedValue { return placement.wrappedValue }
+      return .page(pages[pages.count > 1 ? 1 : 0].id)
+    }()
+    return VStack(alignment: .leading, spacing: 8) {
+      Picker("FoldBar 菜单栏图标", selection: placement) {
+        Text("常驻所有页").tag(OwnIconPlacement.alwaysVisible)
+        Text("仅在指定页显示").tag(pageMode)
+        Text("始终隐藏").tag(OwnIconPlacement.alwaysHidden)
+      }
+      .pickerStyle(.segmented)
+      if case .page = placement.wrappedValue {
+        Picker("显示页面", selection: placement) {
+          ForEach(pages) { page in
+            Text(page.name).tag(OwnIconPlacement.page(page.id))
+          }
+        }
+      }
+      Text("隐藏图标时可在菜单栏右侧用滚轮翻页。随时可从聚焦搜索（Spotlight）或「应用程序」打开 FoldBar 进入设置。")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 

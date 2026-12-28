@@ -193,10 +193,7 @@ import SwiftUI
     guard !stationaryKeys.isEmpty else { return nil }
 
     var relevantBundles = Set(stationaryKeys.map { ItemKey.bundle(from: $0) })
-    let oldIdx = layout.pages.indices.contains(fromPage) ? fromPage : 0
-    let newIdx = layout.pages.indices.contains(nextPage) ? nextPage : 0
-    relevantBundles.formUnion(layout.pages[oldIdx].apps)
-    relevantBundles.formUnion(layout.pages[newIdx].apps)
+    relevantBundles.formUnion(layout.changingBundles(fromPage: fromPage, toPage: nextPage))
     let ownFrame = ownStatusItemQuartzFrame()
 
     let targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first
@@ -391,13 +388,14 @@ import SwiftUI
   }
 
   private func updateStatusButton() {
-    guard let item, let button = item.button else { return }
+    guard let item else { return }
     let hideIcon = store.shouldHideOwnStatusItem
     item.isVisible = !hideIcon
     if hideIcon {
       updateFocusStatusItem()
       return
     }
+    guard let button = item.button else { return }
     let isOpen = store.swapped
     let isActive = store.active || store.swapped
     let count = store.hiddenCount

@@ -59,7 +59,14 @@ import SwiftUI
 
   var swapped: Bool { activePageIndex > 0 }
   var shouldHideOwnStatusItem: Bool {
-    appearance.hideMenuBarIcon && scroll && trusted
+    guard trusted && scroll else { return false }
+    switch layout.ownIconPlacement {
+    case .alwaysVisible: return false
+    case .alwaysHidden: return true
+    case .page(let id):
+      guard enabled && canEnable, layout.pages.indices.contains(activePageIndex) else { return false }
+      return layout.pages[activePageIndex].id != id
+    }
   }
   var activePageName: String {
     guard layout.pages.indices.contains(activePageIndex) else { return "第 1 页" }
@@ -68,13 +75,16 @@ import SwiftUI
 
   init() {
     let d = UserDefaults.standard
-    if let data = d.data(forKey: "layoutV2"),
-      let snap = try? JSONDecoder().decode(LayoutSnapshot.self, from: data)
-    {
-      layout = Layout(snapshot: snap)
-    } else {
-      layout = Layout(d.stringArray(forKey: "order") ?? [])
+    let snapshot = d.data(forKey: "layoutV2").flatMap {
+      try? JSONDecoder().decode(LayoutSnapshot.self, from: $0)
     }
+    var initialLayout = snapshot.map(Layout.init(snapshot:))
+      ?? Layout(d.stringArray(forKey: "order") ?? [])
+    let migrateHidden = d.bool(forKey: "hideMenuBarIcon")
+      && (snapshot?.ownIconPlacement ?? .alwaysVisible) == .alwaysVisible
+      && !d.bool(forKey: "ownIconPlacementMigrated")
+    if migrateHidden { initialLayout.setOwnIconPlacement(.alwaysHidden) }
+    layout = initialLayout
 
     if d.object(forKey: "swapAutoReturnSeconds") != nil {
       swapAutoReturnSeconds = AutoReturnDelay.clamp(d.integer(forKey: "swapAutoReturnSeconds")).rawValue
@@ -87,7 +97,7 @@ import SwiftUI
     let showCountBadge = d.bool(forKey: "showCountBadge")
     let animateTransitions = d.object(forKey: "animateTransitions") as? Bool ?? true
     let showFocusProxy = d.object(forKey: "showFocusProxy") as? Bool ?? true
-    let hideMenuBarIcon = d.bool(forKey: "hideMenuBarIcon")
+    let hideMenuBarIcon = initialLayout.ownIconPlacement == .alwaysHidden
     appearance = AppearanceConfig(
       menuBarIcon: menuBarIcon,
       showCountBadge: showCountBadge,
@@ -95,11 +105,25 @@ import SwiftUI
       showFocusProxy: showFocusProxy,
       hideMenuBarIcon: hideMenuBarIcon
     )
+    if migrateHidden { save() }
+    d.set(hideMenuBarIcon, forKey: "hideMenuBarIcon")
+    d.set(true, forKey: "ownIconPlacementMigrated")
   }
 
   func openSettings(_ section: SettingsSection = .general) {
     settingsSection = section
     openSettingsWindow(section)
+  }
+
+  private func enclosingAppPath(_ path: String) -> String? {
+    guard let range = path.range(of: ".app/Contents/") else { return nil }
+    return String(path[..<range.lowerBound]) + ".app"
+  }
+
+  private func displayName(at path: String) -> String? {
+    var name = FileManager.default.displayName(atPath: path)
+    if name.hasSuffix(".app") { name.removeLast(4) }
+    return name.isEmpty ? nil : name
   }
 
   func appIcon(for bundle: String) -> NSImage? {
@@ -109,12 +133,7 @@ import SwiftUI
     var resolved: NSImage?
     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
       let path = url.path
-      if let range = path.range(of: ".app/Contents/") {
-        let parentPath = String(path[..<range.lowerBound]) + ".app"
-        resolved = NSWorkspace.shared.icon(forFile: parentPath)
-      } else {
-        resolved = NSWorkspace.shared.icon(forFile: path)
-      }
+      resolved = NSWorkspace.shared.icon(forFile: enclosingAppPath(path) ?? path)
     }
     if resolved == nil {
       resolved = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.icon
@@ -138,15 +157,7 @@ import SwiftUI
     var resolved: String?
     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
       let path = url.path
-      let displayURL: URL
-      if let range = path.range(of: ".app/Contents/") {
-        displayURL = URL(fileURLWithPath: String(path[..<range.lowerBound]) + ".app")
-      } else {
-        displayURL = url
-      }
-      var name = FileManager.default.displayName(atPath: displayURL.path)
-      if name.hasSuffix(".app") { name.removeLast(4) }
-      if !name.isEmpty { resolved = name }
+      resolved = displayName(at: enclosingAppPath(path) ?? path)
     }
     if resolved == nil {
       resolved = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?
@@ -279,6 +290,16 @@ import SwiftUI
     FocusDetector.openFullDiskAccessSettings()
   }
 
+  private func scanTargets() -> [(String, pid_t, String)] {
+    apps.compactMap { app in
+      guard let id = app.bundleIdentifier, Layout.eligible(id), !app.isTerminated else {
+        return nil
+      }
+      let parentName = app.bundleURL.flatMap { enclosingAppPath($0.path) }.flatMap { displayName(at: $0) }
+      return (id, app.processIdentifier, parentName ?? app.localizedName ?? id)
+    }
+  }
+
   func refresh() {
     trusted = MenuAccess.trusted()
     screenCaptureGranted = MenuBarSlideTransition.screenCaptureGranted()
@@ -313,12 +334,7 @@ import SwiftUI
     }
     scanning = true
     lastScannedRunningIDs = runningIDs()
-    let work = apps.compactMap { app -> (String, pid_t, String)? in
-      guard let id = app.bundleIdentifier, Layout.eligible(id), !app.isTerminated else {
-        return nil
-      }
-      return (id, app.processIdentifier, app.localizedName ?? id)
-    }
+    let work = scanTargets()
     let group = DispatchGroup()
     let batch = Batch()
     let sysBatch = Batch()
@@ -364,12 +380,7 @@ import SwiftUI
   }
 
   private func scanEntriesAndSystemNow() async -> (thirdParty: [Extra], system: [Extra]) {
-    let work = apps.compactMap { app -> (String, pid_t, String)? in
-      guard let id = app.bundleIdentifier, Layout.eligible(id), !app.isTerminated else {
-        return nil
-      }
-      return (id, app.processIdentifier, app.localizedName ?? id)
-    }
+    let work = scanTargets()
     let ownFrame = ownStatusItemFrame()
     return await withCheckedContinuation { continuation in
       let group = DispatchGroup()
@@ -410,6 +421,10 @@ import SwiftUI
   }
 
   func assign(_ id: String, to bucket: IconBucket) {
+    if id == Layout.own {
+      setOwnIconPlacement(layout.ownIconPlacement(for: bucket))
+      return
+    }
     layout.assign(id, to: bucket)
     save()
     stickyAllowed.remove(id)
@@ -444,7 +459,12 @@ import SwiftUI
   }
 
   var liveDescriptors: [ItemDescriptor] {
-    entries.map(\.descriptor) + systemEntries.map(\.descriptor)
+    // Page changes can hide or restore our status item between scans.
+    let own = ItemDescriptor(
+      key: Layout.own, bundle: Layout.own, name: "FoldBar", subLabel: "",
+      frame: ownStatusItemFrame(), isSystem: true)
+    let system = systemEntries.filter { $0.bundle != Layout.own }.map(\.descriptor)
+    return entries.map(\.descriptor) + system + [own]
   }
 
   func subItems(for bundle: String) -> [Extra] {
@@ -518,23 +538,7 @@ import SwiftUI
 
   func canDrop(into targetBucket: IconBucket) -> Bool {
     guard let draggedKey = draggingItemKey else { return false }
-    if SystemItemInfo.isSystemOrOwn(key: draggedKey) {
-      let allowedInPinned =
-        targetBucket == .alwaysVisible
-        && (draggingSourceBucket == nil || draggingSourceBucket == .alwaysVisible)
-      let allowedInPage: Bool = {
-        if case .page = targetBucket { return draggingSourceBucket == targetBucket }
-        return false
-      }()
-      return allowedInPinned || allowedInPage
-    }
-    let bundle = ItemKey.bundle(from: draggedKey)
-    if layout.alwaysVisible.contains(bundle) {
-      if draggingSourceBucket == targetBucket { return true }
-      if case .page = draggingSourceBucket, targetBucket != .alwaysHidden { return false }
-      return true
-    }
-    return true
+    return layout.canDrop(draggedKey, from: draggingSourceBucket, into: targetBucket)
   }
 
   func updateDropTarget(bucket: IconBucket?, beforeKey: String?) {
@@ -560,7 +564,7 @@ import SwiftUI
 
   @discardableResult
   func performDrop(into bucket: IconBucket, before targetKey: String?) -> Bool {
-    guard let draggedKey = draggingItemKey else { return false }
+    guard let draggedKey = draggingItemKey, canDrop(into: bucket) else { return false }
     layout.dropItem(
       draggedKey,
       from: draggingSourceBucket,
@@ -568,8 +572,12 @@ import SwiftUI
       before: targetKey,
       liveItems: liveDescriptors
     )
-    save()
     endDrag()
+    if draggedKey == Layout.own {
+      saveOwnIconPlacement()
+      return true
+    }
+    save()
     if !layout.hasAnyHiddenApps(running: runningIDs(), detected: Set(entries.map(\.bundle))) {
       if enabled { setEnabled(false) }
     } else {
@@ -610,13 +618,9 @@ import SwiftUI
 
       if self.enabled && self.canEnable {
         let originalPage = self.activePageIndex
-        let running = self.runningIDs()
-        var pagesToVisit: [Int] = [originalPage]
-        for idx in self.layout.pages.indices where idx != originalPage {
-          if idx == 0 || !Set(self.layout.pages[idx].apps).intersection(running).isEmpty {
-            pagesToVisit.append(idx)
-          }
-        }
+        let navigable = self.layout.navigablePageIndices(
+          running: self.runningIDs(), detected: Set(self.entries.map(\.bundle)))
+        let pagesToVisit = [originalPage] + navigable.filter { $0 != originalPage }
 
         var syncedPages = 0
         for idx in pagesToVisit {
@@ -675,9 +679,9 @@ import SwiftUI
     if renamingPageIndex == index {
       renamingPageIndex = nil
     }
-    if activePageIndex >= layout.pages.count || activePageIndex == index {
+    if activePageIndex >= index {
       cancelActiveTransition()
-      activePageIndex = 0
+      activePageIndex = activePageIndex == index ? 0 : activePageIndex - 1
       swapStateChanged()
     }
     if case .page(let sel) = selectedBucket {
@@ -820,12 +824,19 @@ import SwiftUI
     swapStateChanged()
   }
 
-  func setHideMenuBarIcon(_ value: Bool) {
-    appearance.hideMenuBarIcon = value
-    defaults.set(value, forKey: "hideMenuBarIcon")
-    if value && !scroll {
+  func setOwnIconPlacement(_ placement: OwnIconPlacement) {
+    layout.setOwnIconPlacement(placement)
+    saveOwnIconPlacement()
+  }
+
+  private func saveOwnIconPlacement() {
+    appearance.hideMenuBarIcon = layout.ownIconPlacement == .alwaysHidden
+    defaults.set(appearance.hideMenuBarIcon, forKey: "hideMenuBarIcon")
+    save()
+    if layout.ownIconPlacement != .alwaysVisible && !scroll {
       setScroll(true)
     }
+    if enabled { updateVisibility() }
     appearanceChanged()
   }
 

@@ -152,7 +152,8 @@ struct MenuBarLayoutView: View {
         stripSection(
           bucket: .alwaysHidden,
           title: "始终隐藏区",
-          subtitle: "仅在点击「全部显示」时出现",
+          subtitle: store.layout.ownIconPlacement == .alwaysHidden
+            ? "「全部显示」可恢复其他图标，FoldBar 仍隐藏" : "仅在点击「全部显示」时出现",
           tint: Color(red: 0.36, green: 0.44, blue: 0.52),
           showSystemAnchor: false
         )
@@ -279,7 +280,7 @@ struct MenuBarLayoutView: View {
           }
           .controlSize(.mini)
           .disabled(store.reordering || !store.enabled || !store.canEnable || !store.trusted)
-          .help("对齐常驻区（含系统图标与 FoldBar）在顶部菜单栏的顺序")
+          .help("对齐常驻区在顶部菜单栏的顺序")
         }
       }
 
@@ -371,11 +372,11 @@ struct MenuBarLayoutView: View {
   }
 
   private func iconChip(item: ItemDescriptor, bucket: IconBucket) -> some View {
+    let isOwn = item.bundle == Layout.own
     let isSys = item.isSystem || SystemItemInfo.isSystemOrOwn(bundle: item.bundle)
     let actualBucket = store.layout.bucket(of: item.bundle)
-    let isPinned = isSys || actualBucket == .alwaysVisible
     let showPinnedCue: Bool = {
-      if case .page = bucket { return isPinned }
+      if case .page = bucket { return store.layout.isPinnedKey(item.key) }
       return false
     }()
     let running = store.isRunning(bundle: item.bundle)
@@ -474,7 +475,9 @@ struct MenuBarLayoutView: View {
       }
     }
     .help(
-      isSys
+      isOwn
+        ? "FoldBar\n拖拽或右键选择常驻、仅在指定页显示或始终隐藏"
+        : isSys
         ? "\(item.name)（系统/常驻）\n左右拖拽调整顺序（全页同步）"
         : (showPinnedCue
           ? "\(item.displayName)（常驻）\n页内拖拽调整穿插位置；从顶部「常驻区」拖出或右键可取消常驻"
@@ -507,7 +510,7 @@ struct MenuBarLayoutView: View {
         }
         .disabled(pos >= itemsInBucket.count - 1)
       }
-      if !isSys {
+      if !isSys || isOwn {
         if bucket != .alwaysHidden { Divider() }
         Button {
           store.assign(item.bundle, to: .alwaysVisible)
@@ -526,7 +529,7 @@ struct MenuBarLayoutView: View {
             if actualBucket == .page(idx) {
               Label(page.name, systemImage: "checkmark")
             } else {
-              Text("移至 \(page.name)")
+              Text(isOwn ? "仅在 \(page.name) 显示" : "移至 \(page.name)")
             }
           }
         }

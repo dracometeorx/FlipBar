@@ -66,6 +66,12 @@ enum AutoReturnDelay: Int, CaseIterable, Equatable {
   }
 }
 
+enum OwnIconPlacement: Equatable, Hashable, Codable {
+  case alwaysVisible
+  case page(String)
+  case alwaysHidden
+}
+
 struct AppearanceConfig: Equatable {
   var menuBarIcon: MenuBarIcon = .chevron
   var showCountBadge: Bool = false

@@ -80,7 +80,9 @@ enum ItemKey {
 
 enum SystemItemInfo {
   static func isSystemOrOwn(bundle: String) -> Bool {
-    bundle == Layout.own || bundle.lowercased().hasPrefix("com.apple.")
+    let lower = bundle.lowercased()
+    return bundle == Layout.own
+      || (lower.hasPrefix("com.apple.") && !Layout.manageableAppleBundles.contains(lower))
   }
 
   static func isSystemOrOwn(key: String) -> Bool {
@@ -245,21 +247,27 @@ struct LayoutSnapshot: Codable, Equatable {
   var pages: [MenuPage]
   var alwaysHidden: [String]
   var alwaysVisibleItemOrder: [String]
+  var ownIconPlacement: OwnIconPlacement = .alwaysVisible
+  var ownIconHiddenIndex: Int?
 
   init(
     alwaysVisible: [String],
     pages: [MenuPage],
     alwaysHidden: [String],
-    alwaysVisibleItemOrder: [String] = []
+    alwaysVisibleItemOrder: [String] = [],
+    ownIconPlacement: OwnIconPlacement = .alwaysVisible,
+    ownIconHiddenIndex: Int? = nil
   ) {
     self.alwaysVisible = alwaysVisible
     self.pages = pages
     self.alwaysHidden = alwaysHidden
     self.alwaysVisibleItemOrder = alwaysVisibleItemOrder
+    self.ownIconPlacement = ownIconPlacement
+    self.ownIconHiddenIndex = ownIconHiddenIndex
   }
 
   private enum CodingKeys: String, CodingKey {
-    case alwaysVisible, pages, alwaysHidden, alwaysVisibleItemOrder
+    case alwaysVisible, pages, alwaysHidden, alwaysVisibleItemOrder, ownIconPlacement, ownIconHiddenIndex
   }
 
   init(from decoder: Decoder) throws {
@@ -269,11 +277,15 @@ struct LayoutSnapshot: Codable, Equatable {
     alwaysHidden = try container.decodeIfPresent([String].self, forKey: .alwaysHidden) ?? []
     alwaysVisibleItemOrder =
       try container.decodeIfPresent([String].self, forKey: .alwaysVisibleItemOrder) ?? []
+    ownIconPlacement =
+      try container.decodeIfPresent(OwnIconPlacement.self, forKey: .ownIconPlacement) ?? .alwaysVisible
+    ownIconHiddenIndex = try container.decodeIfPresent(Int.self, forKey: .ownIconHiddenIndex)
   }
 }
 
 struct Layout: Equatable {
   static let own = "org.foldbar.FoldBar"
+  static let manageableAppleBundles: Set<String> = ["com.apple.weather.menu"]
 
   private(set) var alwaysVisible: [String] = []
   private(set) var alwaysVisibleItemOrder: [String] = []
@@ -281,7 +293,10 @@ struct Layout: Equatable {
     MenuPage(id: "page-1", name: "第 1 页", apps: []),
     MenuPage(id: "page-2", name: "第 2 页", apps: []),
   ]
-  private(set) var alwaysHidden: [String] = []
+  private(set) var ownIconPlacement: OwnIconPlacement = .alwaysVisible
+  // The hidden strip is ordered by bundle. Keep FoldBar out of the visibility policy's app lists.
+  private var hiddenOrder: [String] = []
+  var alwaysHidden: [String] { hiddenOrder.filter { $0 != Self.own } }
 
   // Compatibility view: apps placed in secondary pages (Page 2+).
   var order: [String] {
@@ -293,7 +308,9 @@ struct Layout: Equatable {
       alwaysVisible: alwaysVisible,
       pages: pages,
       alwaysHidden: alwaysHidden,
-      alwaysVisibleItemOrder: alwaysVisibleItemOrder
+      alwaysVisibleItemOrder: alwaysVisibleItemOrder,
+      ownIconPlacement: ownIconPlacement,
+      ownIconHiddenIndex: hiddenOrder.firstIndex(of: Self.own)
     )
   }
 
@@ -306,7 +323,6 @@ struct Layout: Equatable {
       MenuPage(id: "page-1", name: "第 1 页", apps: []),
       MenuPage(id: "page-2", name: "第 2 页", apps: migrated),
     ]
-    alwaysHidden = []
   }
 
   init(snapshot: LayoutSnapshot) {
@@ -342,14 +358,59 @@ struct Layout: Equatable {
       builtPages.append(MenuPage(id: "page-\(next)", name: "第 \(next) 页", apps: []))
     }
     pages = builtPages
-    alwaysHidden = clean(snapshot.alwaysHidden)
+    hiddenOrder = clean(snapshot.alwaysHidden)
+    if snapshot.ownIconPlacement == .alwaysHidden, let index = snapshot.ownIconHiddenIndex,
+      hiddenOrder.indices.contains(index)
+    {
+      hiddenOrder.insert(Self.own, at: index)
+    }
+    setOwnIconPlacement(snapshot.ownIconPlacement)
   }
 
   static func eligible(_ id: String) -> Bool {
-    !id.isEmpty && id != own && !id.lowercased().hasPrefix("com.apple.")
+    !id.isEmpty && !SystemItemInfo.isSystemOrOwn(bundle: id)
+  }
+
+  func ownIconBucket() -> IconBucket {
+    switch ownIconPlacement {
+    case .alwaysVisible: return .alwaysVisible
+    case .alwaysHidden: return .alwaysHidden
+    case .page(let id):
+      guard let index = pages.firstIndex(where: { $0.id == id }) else { return .alwaysVisible }
+      return .page(index)
+    }
+  }
+
+  func ownIconPlacement(for bucket: IconBucket) -> OwnIconPlacement {
+    switch bucket {
+    case .alwaysVisible: return .alwaysVisible
+    case .alwaysHidden: return .alwaysHidden
+    case .page(let index):
+      return pages.indices.contains(index) ? .page(pages[index].id) : .alwaysVisible
+    }
+  }
+
+  mutating func setOwnIconPlacement(_ placement: OwnIconPlacement) {
+    if case .page(let id) = placement, !pages.contains(where: { $0.id == id }) {
+      ownIconPlacement = .alwaysVisible
+    } else {
+      ownIconPlacement = placement
+    }
+    if ownIconPlacement != .alwaysVisible {
+      alwaysVisibleItemOrder.removeAll { $0 == Self.own }
+      for i in pages.indices where ownIconPlacement != .page(pages[i].id) {
+        pages[i].itemOrder.removeAll { $0 == Self.own }
+      }
+    }
+    if ownIconPlacement != .alwaysHidden {
+      hiddenOrder.removeAll { $0 == Self.own }
+    } else if !hiddenOrder.contains(Self.own) {
+      hiddenOrder.append(Self.own)
+    }
   }
 
   func bucket(of id: String) -> IconBucket {
+    if id == Self.own { return ownIconBucket() }
     if alwaysVisible.contains(id) { return .alwaysVisible }
     if alwaysHidden.contains(id) { return .alwaysHidden }
     for (idx, page) in pages.enumerated() where page.apps.contains(id) {
@@ -399,6 +460,7 @@ struct Layout: Equatable {
 
   func isPinnedKey(_ key: String) -> Bool {
     let b = ItemKey.bundle(from: key)
+    if b == Self.own { return ownIconPlacement == .alwaysVisible }
     return alwaysVisible.contains(b) || SystemItemInfo.isSystemOrOwn(bundle: b)
   }
 
@@ -435,6 +497,13 @@ struct Layout: Equatable {
   }
 
   mutating func setItemOrder(_ keys: [String], for bucket: IconBucket) {
+    if case .page(let idx) = bucket, !pages.indices.contains(idx) { return }
+    // Reordering a pinned copy within a page keeps it pinned.
+    if keys.contains(Self.own), bucket != ownIconBucket(),
+      ownIconPlacement != .alwaysVisible || bucket == .alwaysHidden
+    {
+      setOwnIconPlacement(ownIconPlacement(for: bucket))
+    }
     var seen = Set<String>()
     switch bucket {
     case .alwaysVisible:
@@ -449,7 +518,6 @@ struct Layout: Equatable {
         Self.applyPinnedSubsequence(cleaned, to: &pages[i].itemOrder)
       }
     case .page(let idx):
-      guard pages.indices.contains(idx) else { return }
       let allowed = Set(pages[idx].apps).union(alwaysVisible)
       let cleaned = keys.filter {
         let b = ItemKey.bundle(from: $0)
@@ -459,7 +527,7 @@ struct Layout: Equatable {
       pages[idx].itemOrder = cleaned
       syncPinnedRelativeOrder(from: cleaned, excludingPage: idx)
     case .alwaysHidden:
-      break
+      syncAppsOrder(to: keys, in: bucket)
     }
   }
 
@@ -467,7 +535,7 @@ struct Layout: Equatable {
     guard Self.eligible(id) else { return }
     alwaysVisible.removeAll { $0 == id }
     alwaysVisibleItemOrder.removeAll { ItemKey.bundle(from: $0) == id }
-    alwaysHidden.removeAll { $0 == id }
+    hiddenOrder.removeAll { $0 == id }
     for i in pages.indices {
       pages[i].apps.removeAll { $0 == id }
       pages[i].itemOrder.removeAll { ItemKey.bundle(from: $0) == id }
@@ -482,7 +550,7 @@ struct Layout: Equatable {
         pages[0].apps.append(id)
       }
     case .alwaysHidden:
-      alwaysHidden.append(id)
+      hiddenOrder.append(id)
     }
   }
 
@@ -510,9 +578,9 @@ struct Layout: Equatable {
       else { return }
       pages[idx].apps.swapAt(i, i + step)
     case .alwaysHidden:
-      guard let i = alwaysHidden.firstIndex(of: id), alwaysHidden.indices.contains(i + step)
+      guard let i = hiddenOrder.firstIndex(of: id), hiddenOrder.indices.contains(i + step)
       else { return }
-      alwaysHidden.swapAt(i, i + step)
+      hiddenOrder.swapAt(i, i + step)
     }
   }
 
@@ -532,16 +600,14 @@ struct Layout: Equatable {
     case .alwaysVisible:
       let bucketApps = alwaysVisible
       let liveSystemItems = liveItems.filter {
-        $0.isSystem || SystemItemInfo.isSystemOrOwn(key: $0.key)
+        if $0.bundle == Self.own { return ownIconPlacement == .alwaysVisible }
+        return $0.isSystem || SystemItemInfo.isSystemOrOwn(key: $0.key)
       }
-      if bucketApps.isEmpty && liveSystemItems.isEmpty { return [] }
       let bucketAppSet = Set(bucketApps)
       var liveByBundle: [String: [ItemDescriptor]] = [:]
-      var liveKeySet = Set<String>()
-      for item in liveItems
-      where bucketAppSet.contains(item.bundle)
-        || (item.isSystem || SystemItemInfo.isSystemOrOwn(key: item.key))
-      {
+      var liveKeySet = Set(liveSystemItems.map(\.key))
+      if ownIconPlacement == .alwaysVisible { liveKeySet.insert(Self.own) }
+      for item in liveItems where bucketAppSet.contains(item.bundle) {
         liveByBundle[item.bundle, default: []].append(item)
         liveKeySet.insert(item.key)
       }
@@ -602,18 +668,20 @@ struct Layout: Equatable {
         seen.insert(item.key)
       }
 
+      if ownIconPlacement == .alwaysVisible && !seen.contains(Self.own) {
+        result.append(Self.own)
+      }
       return result
 
     case .alwaysHidden:
-      if alwaysHidden.isEmpty { return [] }
-      let hiddenSet = Set(alwaysHidden)
+      let hiddenSet = Set(hiddenOrder)
       var liveByBundle: [String: [ItemDescriptor]] = [:]
       for item in liveItems where hiddenSet.contains(item.bundle) {
         liveByBundle[item.bundle, default: []].append(item)
       }
       var result: [String] = []
       var seen = Set<String>()
-      for bundle in alwaysHidden {
+      for bundle in hiddenOrder {
         if let liveForApp = liveByBundle[bundle] {
           for item in liveForApp where !seen.contains(item.key) {
             result.append(item.key)
@@ -630,7 +698,8 @@ struct Layout: Equatable {
       guard pages.indices.contains(idx) else { return [] }
       let pinnedOrder = resolvedItemOrder(for: .alwaysVisible, liveItems: liveItems)
       let pinnedKeySet = Set(pinnedOrder)
-      let pageApps = pages[idx].apps
+      var pageApps = pages[idx].apps
+      if ownIconPlacement == .page(pages[idx].id) { pageApps.append(Self.own) }
       let pageAppSet = Set(pageApps)
       if pageApps.isEmpty && pinnedOrder.isEmpty { return [] }
 
@@ -745,6 +814,7 @@ struct Layout: Equatable {
   mutating func moveItem(
     _ key: String, in bucket: IconBucket, liveItems: [ItemDescriptor], by step: Int
   ) {
+    if bucket == .page(0) { includeUnassignedApps(liveItems) }
     var current = resolvedItemOrder(for: bucket, liveItems: liveItems)
     guard let i = current.firstIndex(of: key), current.indices.contains(i + step) else { return }
     current.swapAt(i, i + step)
@@ -752,7 +822,7 @@ struct Layout: Equatable {
   }
 
   private mutating func syncAppsOrder(to itemOrder: [String], in bucket: IconBucket) {
-    let existing = apps(in: bucket)
+    let existing = bucket == .alwaysHidden ? hiddenOrder : apps(in: bucket)
     let existingSet = Set(existing)
     var seen = Set<String>()
     let orderedBundles = itemOrder.compactMap { key -> String? in
@@ -769,8 +839,28 @@ struct Layout: Equatable {
       guard pages.indices.contains(idx) else { return }
       pages[idx].apps = merged
     case .alwaysHidden:
-      alwaysHidden = merged
+      hiddenOrder = merged
     }
+  }
+
+  private mutating func includeUnassignedApps(_ liveItems: [ItemDescriptor]) {
+    var explicit = allExplicitIDs()
+    for item in liveItems where Self.eligible(item.bundle) && explicit.insert(item.bundle).inserted {
+      pages[0].apps.append(item.bundle)
+    }
+  }
+
+  func canDrop(_ key: String, from source: IconBucket?, into target: IconBucket) -> Bool {
+    if case .page(let index) = target, !pages.indices.contains(index) { return false }
+    if key == Self.own { return true }
+    if SystemItemInfo.isSystemOrOwn(key: key) {
+      return target != .alwaysHidden && (source ?? .alwaysVisible) == target
+    }
+    let bundle = ItemKey.bundle(from: key)
+    if alwaysVisible.contains(bundle), case .page = source {
+      return source == target || target == .alwaysHidden
+    }
+    return Self.eligible(bundle)
   }
 
   mutating func dropItem(
@@ -780,93 +870,21 @@ struct Layout: Equatable {
     before targetKey: String?,
     liveItems: [ItemDescriptor]
   ) {
-    // Case 1: System items and FoldBar itself can be reordered inside alwaysVisible or any single page strip.
-    if SystemItemInfo.isSystemOrOwn(key: draggedKey) {
-      let allowedInPinned =
-        targetBucket == .alwaysVisible && (sourceStrip == nil || sourceStrip == .alwaysVisible)
-      let allowedInPage: Bool = {
-        if case .page = targetBucket { return sourceStrip == targetBucket }
-        return false
-      }()
-      guard allowedInPinned || allowedInPage else { return }
-      var order = resolvedItemOrder(for: targetBucket, liveItems: liveItems)
-      guard let srcIdx = order.firstIndex(of: draggedKey) else { return }
-      let movingKey = order.remove(at: srcIdx)
-      if let targetKey, targetKey != movingKey, let dstIdx = order.firstIndex(of: targetKey) {
-        order.insert(movingKey, at: dstIdx)
-      } else {
-        order.append(movingKey)
-      }
-      setItemOrder(order, for: targetBucket)
-      return
-    }
-
+    guard canDrop(draggedKey, from: sourceStrip, into: targetBucket) else { return }
     let draggedBundle = ItemKey.bundle(from: draggedKey)
-    guard Self.eligible(draggedBundle) else { return }
-
-    // Case 2: Pinned 3rd-party app.
-    if alwaysVisible.contains(draggedBundle) {
-      let isSameStrip =
-        (sourceStrip == targetBucket) || (sourceStrip == nil && targetBucket == .alwaysVisible)
-      if isSameStrip {
-        var order = resolvedItemOrder(for: targetBucket, liveItems: liveItems)
-        guard
-          let srcIdx = order.firstIndex(of: draggedKey)
-            ?? order.firstIndex(where: { ItemKey.bundle(from: $0) == draggedBundle })
-        else { return }
-        let movingKey = order.remove(at: srcIdx)
-        if let targetKey, targetKey != movingKey, let dstIdx = order.firstIndex(of: targetKey) {
-          order.insert(movingKey, at: dstIdx)
-        } else {
-          order.append(movingKey)
-        }
-        setItemOrder(order, for: targetBucket)
-        if targetBucket == .alwaysVisible {
-          syncAppsOrder(to: order, in: .alwaysVisible)
-        }
-        return
-      }
-      if case .page = sourceStrip, targetBucket != .alwaysHidden {
-        return
-      }
-    }
-
-    // Case 3: Non-pinned 3rd-party app, or explicit unpin of a pinned 3rd-party app.
     let sourceBucket = bucket(of: draggedBundle)
-
-    // Materialize implicit Page 1 running apps whenever Page 1 is involved so slots stay stable.
-    if sourceBucket == .page(0) || targetBucket == .page(0) {
-      let explicit = allExplicitIDs()
-      var seenImplicit = Set<String>()
-      for item in liveItems
-      where Self.eligible(item.bundle) && !explicit.contains(item.bundle)
-        && seenImplicit.insert(item.bundle).inserted
-      {
-        pages[0].apps.append(item.bundle)
-      }
+    let isSystem = draggedKey != Self.own && SystemItemInfo.isSystemOrOwn(key: draggedKey)
+    if targetBucket == .page(0) || (!isSystem && sourceBucket == .page(0)) {
+      includeUnassignedApps(liveItems)
     }
 
-    if sourceBucket == targetBucket {
-      if targetBucket == .alwaysHidden {
-        alwaysHidden.removeAll { $0 == draggedBundle }
-        if let targetKey {
-          let dstBundle = ItemKey.bundle(from: targetKey)
-          if dstBundle != draggedBundle, let idx = alwaysHidden.firstIndex(of: dstBundle) {
-            alwaysHidden.insert(draggedBundle, at: idx)
-          } else {
-            alwaysHidden.append(draggedBundle)
-          }
-        } else {
-          alwaysHidden.append(draggedBundle)
-        }
-        return
-      }
-
+    // Reordering a pinned copy inside a page does not change its placement.
+    let sameStrip = sourceStrip == targetBucket || sourceBucket == targetBucket
+    if targetBucket != .alwaysHidden && (isSystem || sameStrip) {
       var order = resolvedItemOrder(for: targetBucket, liveItems: liveItems)
-      guard
-        let srcIdx = order.firstIndex(of: draggedKey)
-          ?? order.firstIndex(where: { ItemKey.bundle(from: $0) == draggedBundle })
-      else { return }
+      let srcIdx = order.firstIndex(of: draggedKey)
+        ?? order.firstIndex(where: { !isSystem && ItemKey.bundle(from: $0) == draggedBundle })
+      guard let srcIdx else { return }
       let movingKey = order.remove(at: srcIdx)
       if let targetKey, targetKey != movingKey, let dstIdx = order.firstIndex(of: targetKey) {
         order.insert(movingKey, at: dstIdx)
@@ -874,7 +892,9 @@ struct Layout: Equatable {
         order.append(movingKey)
       }
       setItemOrder(order, for: targetBucket)
-      syncAppsOrder(to: order, in: targetBucket)
+      if !isSystem && sourceBucket == targetBucket {
+        syncAppsOrder(to: order, in: targetBucket)
+      }
       return
     }
 
@@ -883,20 +903,16 @@ struct Layout: Equatable {
     let foundMovingKeys = sourceOrder.filter { ItemKey.bundle(from: $0) == draggedBundle }
     let movingKeys = foundMovingKeys.isEmpty ? [draggedKey] : foundMovingKeys
 
-    assign(draggedBundle, to: targetBucket)
+    if draggedKey == Self.own {
+      setOwnIconPlacement(ownIconPlacement(for: targetBucket))
+    } else if sourceBucket != targetBucket {
+      assign(draggedBundle, to: targetBucket)
+    }
 
     if targetBucket == .alwaysHidden {
-      alwaysHidden.removeAll { $0 == draggedBundle }
-      if let targetKey {
-        let dstBundle = ItemKey.bundle(from: targetKey)
-        if dstBundle != draggedBundle, let idx = alwaysHidden.firstIndex(of: dstBundle) {
-          alwaysHidden.insert(draggedBundle, at: idx)
-        } else {
-          alwaysHidden.append(draggedBundle)
-        }
-      } else {
-        alwaysHidden.append(draggedBundle)
-      }
+      hiddenOrder.removeAll { $0 == draggedBundle }
+      let target = targetKey.flatMap { hiddenOrder.firstIndex(of: ItemKey.bundle(from: $0)) }
+      hiddenOrder.insert(draggedBundle, at: target ?? hiddenOrder.endIndex)
       return
     }
 
@@ -925,6 +941,9 @@ struct Layout: Equatable {
     let orphaned = pages[index].apps
     let orphanedOrder = pages[index].itemOrder
     let fallbackIndex = index == 0 ? 1 : 0
+    if ownIconPlacement == .page(pages[index].id) {
+      setOwnIconPlacement(.page(pages[fallbackIndex].id))
+    }
     for id in orphaned where !pages[fallbackIndex].apps.contains(id) {
       pages[fallbackIndex].apps.append(id)
     }
@@ -992,8 +1011,22 @@ struct Layout: Equatable {
   }
 
   func hasAnyHiddenApps(running: Set<String>, detected: Set<String>) -> Bool {
+    if case .page(let index) = ownIconBucket(), index > 0 { return true }
     let tucked = Set(pages.dropFirst().flatMap(\.apps)).union(alwaysHidden)
     return !running.intersection(tucked).isEmpty
+  }
+
+  func changingBundles(fromPage oldPage: Int, toPage newPage: Int) -> Set<String> {
+    let oldIdx = pages.indices.contains(oldPage) ? oldPage : 0
+    let newIdx = pages.indices.contains(newPage) ? newPage : 0
+    var bundles = Set(pages[oldIdx].apps).union(pages[newIdx].apps)
+    if ownIconPlacement == .page(pages[oldIdx].id) || ownIconPlacement == .page(pages[newIdx].id) {
+      bundles.insert(Self.own)
+    }
+    if oldIdx == 0 || newIdx == 0 {
+      bundles.formUnion(Self.manageableAppleBundles.filter { !isExplicitlyAssigned($0) })
+    }
+    return bundles
   }
 
   func trailingStationaryPinnedKeys(
@@ -1038,9 +1071,7 @@ struct Layout: Equatable {
     }
 
     // Safety check: ensure no non-pinned item on either page extends past minStationaryX.
-    let oldIdx = pages.indices.contains(oldPage) ? oldPage : 0
-    let newIdx = pages.indices.contains(newPage) ? newPage : 0
-    let nonPinnedBundles = Set(pages[oldIdx].apps).union(pages[newIdx].apps)
+    let nonPinnedBundles = changingBundles(fromPage: oldPage, toPage: newPage)
     for item in liveItems where nonPinnedBundles.contains(item.bundle) {
       if let f = item.frame, f.width >= 6, f.maxX > minStationaryX + 2 {
         return nil
@@ -1049,13 +1080,13 @@ struct Layout: Equatable {
     return minStationaryX
   }
 
+  private func isNavigable(_ index: Int, running: Set<String>) -> Bool {
+    index == 0 || ownIconPlacement == .page(pages[index].id)
+      || !running.isDisjoint(with: pages[index].apps)
+  }
+
   func navigablePageIndices(running: Set<String>, detected: Set<String>) -> [Int] {
-    guard !pages.isEmpty else { return [] }
-    var indices = [0]
-    for idx in 1..<pages.count where !running.intersection(pages[idx].apps).isEmpty {
-      indices.append(idx)
-    }
-    return indices
+    pages.indices.filter { isNavigable($0, running: running) }
   }
 
   func stepActivePageIndex(
@@ -1066,7 +1097,7 @@ struct Layout: Equatable {
     if delta > 0 {
       if start + 1 < pages.count {
         for candidate in (start + 1)..<pages.count
-        where !running.intersection(pages[candidate].apps).isEmpty {
+        where isNavigable(candidate, running: running) {
           return candidate
         }
       }
@@ -1074,7 +1105,7 @@ struct Layout: Equatable {
     } else {
       if start > 0 {
         for candidate in stride(from: start - 1, through: 0, by: -1)
-        where candidate == 0 || !running.intersection(pages[candidate].apps).isEmpty {
+        where isNavigable(candidate, running: running) {
           return candidate
         }
       }
@@ -1087,10 +1118,7 @@ struct Layout: Equatable {
     let start = pages.indices.contains(current) ? current : 0
     for offset in 1...pages.count {
       let candidate = (start + offset) % pages.count
-      if candidate == 0 {
-        return 0
-      }
-      if !running.intersection(pages[candidate].apps).isEmpty {
+      if isNavigable(candidate, running: running) {
         return candidate
       }
     }
@@ -1114,7 +1142,7 @@ struct Layout: Equatable {
     _ current: Int, running: Set<String>, detected: Set<String>
   ) -> Int {
     guard current > 0, pages.indices.contains(current) else { return 0 }
-    return running.intersection(pages[current].apps).isEmpty ? 0 : current
+    return isNavigable(current, running: running) ? current : 0
   }
 
   // nil means no restriction at all. Never restrict while nothing would be hidden.
