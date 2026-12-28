@@ -12,7 +12,7 @@ import SwiftUI
       backing: .buffered,
       defer: false
     )
-    window.title = "FoldBar 设置"
+    window.title = "FlipBar 设置"
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.minSize = NSSize(width: 700, height: 500)
@@ -21,7 +21,7 @@ import SwiftUI
     window.toolbarStyle = .unified
     window.contentViewController = NSHostingController(rootView: SettingsView(store: store))
     window.center()
-    window.setFrameAutosaveName("FoldBarSettingsWindow")
+    window.setFrameAutosaveName("FlipBarSettingsWindow")
     super.init(window: window)
     window.delegate = self
   }

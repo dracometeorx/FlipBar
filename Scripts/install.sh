@@ -8,7 +8,7 @@ for arg in "$@"; do
     --skip-build) skip_build=1 ;;
     -h|--help)
       echo "Usage: $0 [--skip-build]"
-      echo "Env: INSTALL_DIR=/Applications NO_LAUNCH=0 SIGN_IDENTITY=- FOLDBAR_PRODUCT=.build/FoldBar.app"
+      echo "Env: INSTALL_DIR=/Applications NO_LAUNCH=0 SIGN_IDENTITY=- FLIPBAR_PRODUCT=.build/FlipBar.app"
       exit 0
       ;;
     *)
@@ -23,8 +23,8 @@ resolve_sign_identity() {
     printf '%s' "$SIGN_IDENTITY"
     return
   fi
-  if /usr/bin/security find-identity -p codesigning 2>/dev/null | grep -Fq '"FoldBar Dev"'; then
-    printf '%s' "FoldBar Dev"
+  if /usr/bin/security find-identity -p codesigning 2>/dev/null | grep -Fq '"FlipBar Dev"'; then
+    printf '%s' "FlipBar Dev"
     return
   fi
   printf '%s' "-"
@@ -34,9 +34,9 @@ INSTALL_DIR="${INSTALL_DIR:-/Applications}"
 NO_LAUNCH="${NO_LAUNCH:-0}"
 sign_id="$(resolve_sign_identity)"
 export SIGN_IDENTITY="$sign_id"
-src="${FOLDBAR_PRODUCT:-.build/FoldBar.app}"
-dst="$INSTALL_DIR/FoldBar.app"
-staging="$INSTALL_DIR/.FoldBar.app.staging"
+src="${FLIPBAR_PRODUCT:-.build/FlipBar.app}"
+dst="$INSTALL_DIR/FlipBar.app"
+staging="$INSTALL_DIR/.FlipBar.app.staging"
 
 if [[ "$skip_build" -eq 0 ]]; then
   bash Scripts/compile.sh
@@ -49,7 +49,7 @@ if [[ ! -d "$src" ]]; then
 fi
 
 if [[ "$NO_LAUNCH" != "1" && "$INSTALL_DIR" == "/Applications" ]]; then
-  osascript -e 'tell application id "org.foldbar.FoldBar" to quit' 2>/dev/null || true
+  osascript -e 'tell application id "org.flipbar.FlipBar" to quit' 2>/dev/null || true
   sleep 0.5
 fi
 
@@ -68,5 +68,5 @@ fi
 echo "Installed: $dst"
 echo "Signed with: $sign_id"
 if [[ "$sign_id" == "-" ]]; then
-  echo "Note: ad-hoc signing may require re-enabling FoldBar in System Settings → Privacy & Security → Accessibility (or pass SIGN_IDENTITY)."
+  echo "Note: ad-hoc signing may require re-enabling FlipBar in System Settings → Privacy & Security → Accessibility (or pass SIGN_IDENTITY)."
 fi

@@ -189,7 +189,7 @@ import SwiftUI
   }
   var caution: String? {
     if let conflict { return "先退出 \(conflict)，避免两个工具同时调整菜单栏。" }
-    if !installed { return "预览模式。请退出并把 FoldBar 移到「应用程序」后再开启收纳。" }
+    if !installed { return "预览模式。请退出并把 FlipBar 移到「应用程序」后再开启收纳。" }
     if !supported { return "系统不支持收纳，仅提供菜单快捷入口。" }
     return nil
   }
@@ -461,7 +461,7 @@ import SwiftUI
   var liveDescriptors: [ItemDescriptor] {
     // Page changes can hide or restore our status item between scans.
     let own = ItemDescriptor(
-      key: Layout.own, bundle: Layout.own, name: "FoldBar", subLabel: "",
+      key: Layout.own, bundle: Layout.own, name: "FlipBar", subLabel: "",
       frame: ownStatusItemFrame(), isSystem: true)
     let system = systemEntries.filter { $0.bundle != Layout.own }.map(\.descriptor)
     return entries.map(\.descriptor) + system + [own]

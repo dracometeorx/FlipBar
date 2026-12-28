@@ -49,7 +49,7 @@ static void FBInvalidateQuietly(id<FBLease> lease) {
 }
 + (BOOL)checkConfiguration {
     @try {
-        return [self available] && [self options:@[@"org.foldbar.FoldBar"]] != nil;
+        return [self available] && [self options:@[@"org.flipbar.FlipBar"]] != nil;
     } @catch (NSException *exception) { return NO; }
 }
 - (BOOL)begin:(NSArray<NSString *> *)allowed reply:(void (^)(BOOL))reply {

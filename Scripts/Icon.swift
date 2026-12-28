@@ -66,4 +66,4 @@ for (index, type) in [
   let file = "icon_\(p)x\(p)" + (index % 2 == 1 ? "@2x" : "") + ".png"
   icons += chunk(type, try Data(contentsOf: out.appendingPathComponent(file)))
 }
-try chunk("icns", icons).write(to: URL(fileURLWithPath: "Resources/FoldBar.icns"))
+try chunk("icns", icons).write(to: URL(fileURLWithPath: "Resources/FlipBar.icns"))

@@ -95,15 +95,15 @@ struct AppearanceConfig: Equatable {
   ) -> String {
     if activePageIndex > 0 {
       let label = activePageName.isEmpty ? "第 \(activePageIndex + 1) 页" : activePageName
-      return "FoldBar · 当前：\(label)（滚动或点击翻页，右键管理）"
+      return "FlipBar · 当前：\(label)（滚动或点击翻页，右键管理）"
     }
     if active && hiddenCount > 0 {
-      return "FoldBar · 已收纳 \(hiddenCount) 个图标（滚动或点击翻页，右键管理）"
+      return "FlipBar · 已收纳 \(hiddenCount) 个图标（滚动或点击翻页，右键管理）"
     }
     if enabled {
-      return "FoldBar · 等待收纳就绪（点击打开设置，右键管理）"
+      return "FlipBar · 等待收纳就绪（点击打开设置，右键管理）"
     }
-    return "FoldBar · 未开启收纳（点击打开设置，右键管理）"
+    return "FlipBar · 未开启收纳（点击打开设置，右键管理）"
   }
 }
 

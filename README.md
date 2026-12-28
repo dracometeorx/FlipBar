@@ -1,56 +1,64 @@
-# FoldBar
+# FlipBar
 
-macOS 27 · Apple Silicon · SwiftUI + AppKit · MIT
+macOS 27 · Apple Silicon · SwiftUI + AppKit · 零第三方依赖 · MIT
 
-点击菜单栏图标，以网格或横向悬浮条（横条模式）访问选中的第三方菜单栏图标。应用图标来自本机，支持调整列数、图标大小、横条应用名称、菜单栏图标样式与收纳数量角标，并提供平滑展开与切换动画。拖动系统菜单栏或切换前台应用不会改变面板的排序。只管理启动中的第三方菜单栏应用，同一应用的多个图标一起收纳。
+轻量级 macOS 菜单栏分页管理工具：在菜单栏右侧上下滚动即可流畅翻页，配合窗口阴影保真过渡动画与可视化多页布局编辑器。
 
-## 第一次使用
+## 核心特性
 
-1. 退出 Drop Down、Icey 等同类工具。将 FoldBar.app 复制到系统的 /Applications 文件夹后打开。其他路径只提供面板预览，不会启用隐藏。
-2. 点击顶部下箭头，打开「系统设置 → 隐私与安全性 → 辅助功能」，选择你信任的 FoldBar 副本并允许。首次授权后回到面板重新检查。如有必要，退出再打开。
-3. 进入「管理」，点加号添加一个应用，点「完成」。此时仍显示原来的图标。先确认面板里点击图标能打开菜单，再开启收纳。
-4. 点击「开启收纳」。使用上下箭头固定排列，用减号移出面板。可打开「在菜单栏右侧滚动展开」，在屏幕顶部右半边滚动触发。默认点击空白处或按 Esc 关闭。自动收起开启时，鼠标在面板外且闲置 15 秒后关闭，管理页不计时。
-5. 右键点击下箭头可以管理、全部显示或退出。如果找不到下箭头，用 Finder 再次打开已运行的 FoldBar，应用会请求恢复显示并进入管理页。退出后系统解除本应用的显示限制。
+- **滚轮双向循环翻页**：在屏幕顶部菜单栏右侧上/下滚动，可在多页之间按方向循环切换；点击菜单栏图标也可循环翻页，右键菜单可直达任意页面。支持离开菜单栏后自动回到第 1 页（3 / 5 / 10 / 15 秒或关闭）。
+- **阴影保真平滑过渡**：授权屏幕录制后，基于 ScreenCaptureKit 透明抠图与实时帧缓冲阴影融合，在翻页淡出/淡入期间完整保留下方窗口投射到菜单栏底部的阴影，无接缝、无跳动、无残影；未授权时自动降级为直接切页。
+- **可视化多页布局编辑器**：提供「常驻区 / 可扩展多页（第 1、2、3… 页）/ 始终隐藏区」拖拽排布与页内穿插排序；支持多图标应用（如 Stats）子项排序与按页通过 `⌘ + 拖动` 一键应用顺序。
+- **灵活管理天气与自身图标**：
+  - 将 macOS 独立天气菜单栏图标（`com.apple.weather.menu`）纳入布局，可自由分配到指定页、常驻或始终隐藏。
+  - FlipBar 自身菜单栏图标支持三档显示策略：**常驻所有页** / **仅在指定页显示**（如第 2 页）/ **始终隐藏**。
+- **专注模式代显**：收纳期间自动在菜单栏代显当前专注模式图标（工作、睡眠、减少干扰 `Apple Intelligence`、勿扰及自定义模式），点击直达原生专注模式切换面板。
 
-## 自己编译
+## 编译与安装
 
-需要 macOS 27、Apple Silicon 及 Xcode 27 或其命令行工具。进入本目录运行以下命令。
+需要 **macOS 27**、**Apple Silicon** 及 **Xcode 27** 或其 Command Line Tools：
 
-    make check
-    make install
-    make run
-    make clean
-    open -R .build/FoldBar.app
+```bash
+make check      # 运行单元测试、编译并校验 Info.plist 与签名
+make install    # 安装到 /Applications/FlipBar.app 并启动
+make run        # 直接运行 .build/FlipBar.app 预览（仅预览，不启用收纳）
+make icon       # 通过 Scripts/Icon.swift 重新生成 Resources/FlipBar.icns
+make clean      # 清理构建产物
+```
 
-第一条运行测试、编译并检查签名，`make install` 会安全替换 `/Applications/FoldBar.app` 并启动，`make run` 直接运行 `.build/FoldBar.app` 预览，`make clean` 清理构建产物，最后一条在 Finder 中定位应用。退出旧副本后把新应用放入 /Applications（或直接运行 `make install`）。make icon 可以从 Scripts/Icon.swift 再生成图标。若本机钥匙串中存在名为 `FoldBar Dev` 的代码签名证书，`compile.sh` 与 `make install` 会自动优先使用它（可通过 `SIGN_IDENTITY` 显式覆盖），否则回退到本地临时签名；无 Apple 公证。若收到下载来源警告，建议审核并在本机编译，无需关闭 Gatekeeper。首次从临时签名切换到固定证书时，可能需要在辅助功能中移除旧副本并重新勾选一次。
+- **代码签名**：若本机钥匙串存在名为 `FlipBar Dev` 的代码签名证书，`Scripts/compile.sh` 与 `Scripts/install.sh` 会自动优先使用（也可通过 `SIGN_IDENTITY` 显式指定），否则回退到本地临时签名（`-`）。项目未做 Apple 公证；首次从临时签名切换为固定证书时，可能需要在系统设置中重新勾选辅助功能权限。
+- **安装位置**：只有位于 `/Applications/FlipBar.app` 且未检测到常见冲突菜单栏工具（如 Ice、Thaw、Bartender、Hidden Bar、Drop Down 等）时，才会启用收纳。
 
-## 权限和数据
+## 权限、隐私与数据边界
 
-- 默认只请求辅助功能，用于枚举第三方与系统菜单栏图标的 `AXExtrasMenuBar`、读取项目名称/位置及专注模式状态。无需屏幕录制权限，不会读取下拉菜单内容。见 [Access.swift](Sources/Access.swift)。
-- 独立设置窗口支持「常驻（固定右侧）/ 可扩展多页（第 1、2、3… 页）/ 始终隐藏」四档分类；翻页模式下左键或滚轮循环翻页，右键菜单可直达任意页，点击「应用排序到菜单栏」可通过合成 `⌘ + 拖动` 将目标页按设定顺序排布并自动恢复鼠标位置。见 [Policy.swift](Sources/Policy.swift) 与 [Reorder.swift](Sources/Reorder.swift)。
-- 切换白名单时采用「新断言激活后再释放旧断言」的重叠切换策略，并保留 `stickyAllowed` 以避免无关应用退出造成菜单栏图标闪烁。见 [Visibility.m](Sources/Visibility.m)。
-- 开启「收纳时在菜单栏代显勿扰/专注模式」后，收纳期间会通过辅助功能识别控制中心的专注模式状态并在 FoldBar 旁补充图标提示，点击可打开专注模式设置或弹窗。
-- 选择滚动展开后，使用 NSEvent 监听滚轮事件，根据鼠标位置和惯性判断是否展开。关闭该选项会移除监听。面板打开期间仅在本应用内部处理 Esc 和交互计时。
-- 本地 UserDefaults 保存你选择的应用标识、顺序和开关。没有网络请求代码、账户、自动更新、遥测、屏幕捕获、定位服务、后台守护进程或第三方依赖。没有开启 App Sandbox。卸载时退出，移除 FoldBar.app 并在系统设置撤销权限。
-- 这份源码没有导入任何个人偏好、应用列表、截图或凭据。
+| 权限 | 是否必需 | 用途 | 未授权降级 |
+| --- | --- | --- | --- |
+| **辅助功能** | 必需 | 枚举菜单栏图标与位置、监听滚轮翻页、点击专注代显打开系统专注面板、点击「应用排序」时模拟 `⌘ + 拖动` 调整顺序 | 仅打开设置窗口，不启用收纳 |
+| **屏幕录制** | 可选 | 仅在翻页瞬间抓取顶部菜单栏窄条以生成透明淡化与阴影保真过渡动画 | 自动降级为无覆盖层直接切页 |
+| **完全磁盘访问** | 可选 | 本地只读 `~/Library/DoNotDisturb/DB/` 以精准识别当前专注模式名称与专属图标 | 仅使用辅助功能回退检测 |
 
-## 技术边界
+- **纯本地、零联网**：配置仅存储在本地 `UserDefaults` 中；没有网络请求、账户、遥测、自动更新或后台常驻守护进程，也不修改任何系统偏好文件。
+- **自动排序提示**：点击「应用排序」时会使用 `CGEvent` 模拟 `⌘ + 拖动` 并自动恢复光标位置，执行前建议松开鼠标。
 
-公开的 NSStatusItem 控制自身图标。实际收纳使用本机 MenuBarClientCore 的非公开菜单栏可见性接口。适配代码只有 Sources/Visibility.m，运行时检查类和方法，持有临时显示限制，不写系统偏好文件。选中的应用按 bundle ID 处理。收纳开关默认关闭。未授权、在应用程序目录之外、识别到常见冲突工具或没有正在运行的已选项目时，不申请限制。拒绝、超时或点击明确失败时尝试解除限制。
+## 技术边界与安全恢复
 
-macOS 更新可能使接口失效或改变行为。某些系统图标（例如专注模式）、时钟点击和部分安装在 /Applications 之外的应用也可能受影响。工作或会议期间若发现异常，请立即选择「全部显示」。没有访问系统输入法、控制中心或其他 Apple 图标的入口。不同应用对 AXPress 支持不同，有的会返回成功却不显示菜单，或将菜单定位在顶部原位置。这时点「全部显示」再直接使用原图标。未做强制鼠标移动或点击模拟。
+- 菜单栏可见性控制使用 macOS 27 本机 `MenuBarClientCore` 私有框架，并严格隔离在 [Visibility.m](Sources/Visibility.m) 中（运行时动态加载并校验类与方法，不直接链接）。
+- 专注模式私有 SF Symbol 图标回退加载隔离在 [FocusDetector.swift](Sources/FocusDetector.swift) 中。
+- 切换白名单采用「新断言激活后再释放旧断言」的重叠策略，并在 `stickyAllowed` 下避免无关应用退出导致的闪烁。
+- macOS 版本更新可能改变私有接口行为。若菜单栏显示异常或找不到 FlipBar 图标：
+  - 点击「全部显示」或退出 FlipBar，系统会立即解除临时显示限制；
+  - 若自身图标被隐藏，可通过聚焦搜索（Spotlight）或 Finder 再次打开 FlipBar 进入设置窗口。
 
 ## 验证范围
 
-make test 在不隐藏真实图标的前提下验证分组、去重、顺序、允许列表、权限和冲突保护、滚动过滤及系统配置对象构建。它不会开启辅助功能，也不会更改正在运行的应用。
+`make test` 在不修改真实菜单栏的前提下验证分组策略、多页导航、双向循环翻页、布局拖拽与穿插排序、天气可管理性、自身图标三档放置、专注模式数据库解析、透明抠图及窗口阴影融合算法（`433 checks passed`）。完整菜单栏隐藏效果、屏幕录制动画、专注面板跳转与多显示器边界需在 `/Applications/FlipBar.app` 实机授权后验证。
 
-安装后建议用一个不重要的图标检查「面板点击 → 开启收纳 → 再次点击 → 全部显示 → 退出」。接着重启该应用检查排序，切换外接显示器测试弹窗。仅在真实机器授权后才能完成这些检查。
-
-## 接口资料
+## 参考与许可
 
 - [Apple NSStatusItem](https://developer.apple.com/documentation/appkit/nsstatusitem)
 - [Apple AXUIElement](https://developer.apple.com/documentation/applicationservices/axuielement)
+- [ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit)
 - [Ellipsis 的 macOS 27 可见性实验记录](https://github.com/ronny/ellipsis/blob/main/docs/phase0.md)
-- [SmartHiddenBar 对系统限制与菜单交互的说明](https://github.com/roypadina/SmartHiddenBar)
+- [SmartHiddenBar](https://github.com/roypadina/SmartHiddenBar)
 
-FoldBar 为独立实现。MIT 许可见 LICENSE，欢迎自行修改、重新命名和发布。
+MIT License，详见 [LICENSE](LICENSE)。

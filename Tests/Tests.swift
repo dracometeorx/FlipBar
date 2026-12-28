@@ -639,8 +639,8 @@ import Foundation
     mbaLayout.setItemOrder(
       [Layout.own, "eu.exelban.Stats::title:Disk", "eu.exelban.Stats::title:Battery", "com.apple.TextInputMenuAgent"],
       for: .alwaysVisible)
-    let mbaFoldBar = ItemDescriptor(
-      key: Layout.own, bundle: Layout.own, name: "FoldBar", subLabel: "",
+    let mbaFlipBar = ItemDescriptor(
+      key: Layout.own, bundle: Layout.own, name: "FlipBar", subLabel: "",
       frame: CGRect(x: 986, y: 4, width: 24, height: 24), isSystem: true, symbolName: nil)
     let mbaDisk = ItemDescriptor(
       key: "eu.exelban.Stats::title:Disk", bundle: "eu.exelban.Stats", name: "Stats", subLabel: "Disk",
@@ -661,10 +661,10 @@ import Foundation
       key: "com.apple.MenuBarAgent::id:com.apple.menuextra.wifi",
       bundle: "com.apple.MenuBarAgent", name: "Wi-Fi", subLabel: "",
       frame: CGRect(x: 1262, y: 5, width: 22, height: 22), isSystem: true, symbolName: "wifi")
-    let mbaLive = [mbaFoldBar, mbaDisk, mbaSysBattery, mbaStatsBat, mbaInput, mbaSysWiFi]
+    let mbaLive = [mbaFlipBar, mbaDisk, mbaSysBattery, mbaStatsBat, mbaInput, mbaSysWiFi]
     check(
       mbaLayout.resolvedItemOrder(for: .alwaysVisible, liveItems: mbaLive) == [
-        mbaFoldBar.key, mbaDisk.key, mbaSysBattery.key, mbaStatsBat.key, mbaInput.key, mbaSysWiFi.key,
+        mbaFlipBar.key, mbaDisk.key, mbaSysBattery.key, mbaStatsBat.key, mbaInput.key, mbaSysWiFi.key,
       ])
 
     var sl = Layout([])
@@ -681,31 +681,31 @@ import Foundation
       key: "com.apple.controlcenter::id:WiFi", bundle: "com.apple.controlcenter", name: "Wi-Fi",
       subLabel: "", frame: CGRect(x: 1190, y: 4, width: 24, height: 24), isSystem: true,
       symbolName: "wifi")
-    let sysFoldBar = ItemDescriptor(
-      key: Layout.own, bundle: Layout.own, name: "FoldBar", subLabel: "",
+    let sysFlipBar = ItemDescriptor(
+      key: Layout.own, bundle: Layout.own, name: "FlipBar", subLabel: "",
       frame: CGRect(x: 1060, y: 4, width: 24, height: 24), isSystem: true, symbolName: nil)
     let pinnedStats = ItemDescriptor(
       key: "eu.exelban.Stats", bundle: "eu.exelban.Stats", name: "Stats", subLabel: "",
       frame: CGRect(x: 1020, y: 4, width: 32, height: 24))
-    let sysLive = [pinnedStats, sysFoldBar, sysInput, sysBattery, sysWiFi]
+    let sysLive = [pinnedStats, sysFlipBar, sysInput, sysBattery, sysWiFi]
 
     // Default alwaysVisible includes pinned third-party apps + movable system items sorted by X
     let defaultPinned = sl.resolvedItemOrder(for: .alwaysVisible, liveItems: sysLive)
     check(
       defaultPinned == [
-        pinnedStats.key, sysFoldBar.key, sysInput.key, sysBattery.key, sysWiFi.key,
+        pinnedStats.key, sysFlipBar.key, sysInput.key, sysBattery.key, sysWiFi.key,
       ])
     // Drag Stats to the RIGHT of Battery (before Wi-Fi)
     sl.dropItem(pinnedStats.key, into: .alwaysVisible, before: sysWiFi.key, liveItems: sysLive)
     check(
       sl.resolvedItemOrder(for: .alwaysVisible, liveItems: sysLive) == [
-        sysFoldBar.key, sysInput.key, sysBattery.key, pinnedStats.key, sysWiFi.key,
+        sysFlipBar.key, sysInput.key, sysBattery.key, pinnedStats.key, sysWiFi.key,
       ])
-    // Only FoldBar can leave the pinned strip among system descriptors.
+    // Only FlipBar can leave the pinned strip among system descriptors.
     sl.dropItem(sysBattery.key, into: .page(1), before: nil, liveItems: sysLive)
     sl.dropItem(sysBattery.key, from: .alwaysVisible, into: .alwaysHidden, before: nil, liveItems: sysLive)
     check(sl.resolvedItemOrder(for: .alwaysHidden, liveItems: sysLive).isEmpty)
-    sl.dropItem(sysFoldBar.key, into: .alwaysHidden, before: nil, liveItems: sysLive)
+    sl.dropItem(sysFlipBar.key, into: .alwaysHidden, before: nil, liveItems: sysLive)
     check(sl.resolvedItemOrder(for: .alwaysHidden, liveItems: sysLive) == [own])
     check(
       sl.resolvedItemOrder(for: .alwaysVisible, liveItems: sysLive) == [
@@ -713,12 +713,12 @@ import Foundation
       ])
     // Planner moves Stats to the right of Battery when Stats is currently left of Battery
     let curSys = [
-      VisibleBarItem(key: sysFoldBar.key, bundle: sysFoldBar.bundle, frame: sysFoldBar.frame!),
+      VisibleBarItem(key: sysFlipBar.key, bundle: sysFlipBar.bundle, frame: sysFlipBar.frame!),
       VisibleBarItem(key: pinnedStats.key, bundle: pinnedStats.bundle, frame: CGRect(x: 1090, y: 4, width: 32, height: 24)),
       VisibleBarItem(key: sysBattery.key, bundle: sysBattery.bundle, frame: CGRect(x: 1140, y: 4, width: 40, height: 24)),
       VisibleBarItem(key: sysWiFi.key, bundle: sysWiFi.bundle, frame: CGRect(x: 1190, y: 4, width: 24, height: 24)),
     ]
-    let desiredSys = [sysFoldBar.key, sysBattery.key, pinnedStats.key, sysWiFi.key]
+    let desiredSys = [sysFlipBar.key, sysBattery.key, pinnedStats.key, sysWiFi.key]
     let sysMove = MenuBarReorderPlanner.nextMove(
       visibleItems: curSys, desiredOrder: desiredSys, safeMinX: 825)!
     check(sysMove.key == sysBattery.key)
@@ -728,8 +728,8 @@ import Foundation
     pa.assign("eu.exelban.Stats", to: .alwaysVisible)
     pa.assign("com.microsoft.OneDrive-mac", to: .page(0))
     pa.assign("com.follow.clash", to: .page(1))
-    let paFoldBar = ItemDescriptor(
-      key: Layout.own, bundle: Layout.own, name: "FoldBar", subLabel: "",
+    let paFlipBar = ItemDescriptor(
+      key: Layout.own, bundle: Layout.own, name: "FlipBar", subLabel: "",
       frame: CGRect(x: 900, y: 4, width: 24, height: 24), isSystem: true, symbolName: nil)
     let paOneDrive = ItemDescriptor(
       key: "com.microsoft.OneDrive-mac", bundle: "com.microsoft.OneDrive-mac", name: "OneDrive",
@@ -755,13 +755,13 @@ import Foundation
       key: "com.apple.MenuBarAgent::id:com.apple.menuextra.wifi",
       bundle: "com.apple.MenuBarAgent", name: "Wi-Fi", subLabel: "",
       frame: CGRect(x: 1240, y: 5, width: 22, height: 22), isSystem: true, symbolName: "wifi")
-    let paLive = [paFoldBar, paOneDrive, paClash, paStatsDisk, paBattery, paStatsBat, paInput, paWiFi]
+    let paLive = [paFlipBar, paOneDrive, paClash, paStatsDisk, paBattery, paStatsBat, paInput, paWiFi]
 
-    // 1. Interleaved order on Page 1 matches live positions (OneDrive between FoldBar and Stats Disk)
+    // 1. Interleaved order on Page 1 matches live positions (OneDrive between FlipBar and Stats Disk)
     let paPage0 = pa.resolvedItemOrder(for: .page(0), liveItems: paLive)
     check(
       paPage0 == [
-        paFoldBar.key, paOneDrive.key, paStatsDisk.key, paBattery.key, paStatsBat.key, paInput.key,
+        paFlipBar.key, paOneDrive.key, paStatsDisk.key, paBattery.key, paStatsBat.key, paInput.key,
         paWiFi.key,
       ])
     check(pa.desiredItemOrder(forPage: 0, liveItems: paLive) == paPage0)
@@ -769,7 +769,7 @@ import Foundation
     // Save interleaved order explicitly on both pages
     pa.setItemOrder(paPage0, for: .page(0))
     let paPage1Initial = [
-      paFoldBar.key, paClash.key, paStatsDisk.key, paBattery.key, paStatsBat.key, paInput.key,
+      paFlipBar.key, paClash.key, paStatsDisk.key, paBattery.key, paStatsBat.key, paInput.key,
       paWiFi.key,
     ]
     pa.setItemOrder(paPage1Initial, for: .page(1))
@@ -778,12 +778,12 @@ import Foundation
     pa.dropItem(paWiFi.key, from: .page(1), into: .page(1), before: paBattery.key, liveItems: paLive)
     check(
       pa.resolvedItemOrder(for: .page(1), liveItems: paLive) == [
-        paFoldBar.key, paClash.key, paStatsDisk.key, paWiFi.key, paBattery.key, paStatsBat.key,
+        paFlipBar.key, paClash.key, paStatsDisk.key, paWiFi.key, paBattery.key, paStatsBat.key,
         paInput.key,
       ])
     check(
       pa.resolvedItemOrder(for: .page(0), liveItems: paLive) == [
-        paFoldBar.key, paOneDrive.key, paStatsDisk.key, paWiFi.key, paBattery.key, paStatsBat.key,
+        paFlipBar.key, paOneDrive.key, paStatsDisk.key, paWiFi.key, paBattery.key, paStatsBat.key,
         paInput.key,
       ])
     let avOrder = pa.resolvedItemOrder(for: .alwaysVisible, liveItems: paLive)
@@ -795,7 +795,7 @@ import Foundation
     check(!pa.pages[0].apps.contains("eu.exelban.Stats"))
     check(
       pa.resolvedItemOrder(for: .page(0), liveItems: paLive) == [
-        paFoldBar.key, paStatsDisk.key, paOneDrive.key, paWiFi.key, paBattery.key, paStatsBat.key,
+        paFlipBar.key, paStatsDisk.key, paOneDrive.key, paWiFi.key, paBattery.key, paStatsBat.key,
         paInput.key,
       ])
 
@@ -804,7 +804,7 @@ import Foundation
     let paRestored = Layout(snapshot: try! JSONDecoder().decode(LayoutSnapshot.self, from: paSnapData))
     check(
       paRestored.resolvedItemOrder(for: .page(0), liveItems: paLive) == [
-        paFoldBar.key, paStatsDisk.key, paOneDrive.key, paWiFi.key, paBattery.key, paStatsBat.key,
+        paFlipBar.key, paStatsDisk.key, paOneDrive.key, paWiFi.key, paBattery.key, paStatsBat.key,
         paInput.key,
       ])
 
@@ -825,8 +825,8 @@ import Foundation
     mergeLayout.assign("com.follow.clash", to: .page(1))
     mergeLayout.assign("com.TickTick.task.mac", to: .page(1))
     mergeLayout.assign("com.openai.codex", to: .page(1))
-    let mFoldBar = ItemDescriptor(
-      key: Layout.own, bundle: Layout.own, name: "FoldBar", subLabel: "",
+    let mFlipBar = ItemDescriptor(
+      key: Layout.own, bundle: Layout.own, name: "FlipBar", subLabel: "",
       frame: CGRect(x: 900, y: 4, width: 24, height: 24), isSystem: true, symbolName: nil)
     let mGemini = ItemDescriptor(
       key: "com.google.GeminiMacOS.launcher", bundle: "com.google.GeminiMacOS.launcher",
@@ -848,15 +848,15 @@ import Foundation
       bundle: "com.apple.MenuBarAgent", name: "Wi-Fi", subLabel: "",
       frame: CGRect(x: 1240, y: 5, width: 22, height: 22), isSystem: true, symbolName: "wifi")
     let mergedP2 = mergeLayout.mergeVisibleAndOfflineKeys(
-      items: [mFoldBar, mGemini, mClash, mTickTick, mCodexOffline, mBattery, mWiFi], for: .page(1))
+      items: [mFlipBar, mGemini, mClash, mTickTick, mCodexOffline, mBattery, mWiFi], for: .page(1))
     check(
       mergedP2 == [
-        mFoldBar.key, mGemini.key, mClash.key, mTickTick.key, mCodexOffline.key, mBattery.key,
+        mFlipBar.key, mGemini.key, mClash.key, mTickTick.key, mCodexOffline.key, mBattery.key,
         mWiFi.key,
       ])
     let mergedOnlyPinned = mergeLayout.mergeVisibleAndOfflineKeys(
-      items: [mFoldBar, mBattery, mWiFi, mCodexOffline], for: .page(1))
-    check(mergedOnlyPinned == [mCodexOffline.key, mFoldBar.key, mBattery.key, mWiFi.key])
+      items: [mFlipBar, mBattery, mWiFi, mCodexOffline], for: .page(1))
+    check(mergedOnlyPinned == [mCodexOffline.key, mFlipBar.key, mBattery.key, mWiFi.key])
 
     // changingRightEdgeX keeps trailing stationary pinned items outside the flip animation
     var edgeLayout = Layout([])
@@ -908,19 +908,19 @@ import Foundation
         fromPage: 0, toPage: 1, liveItems: [eOneDrive, eClash]
       ) == nil)
 
-    // A page-only FoldBar must never be cropped out by a stale pinned boundary.
+    // A page-only FlipBar must never be cropped out by a stale pinned boundary.
     var ownEdge = Layout([])
     ownEdge.setOwnIconPlacement(.page("page-2"))
     ownEdge.setItemOrder([own, eBat.key, eWiFi.key], for: .page(1))
     let ownRight = ItemDescriptor(
-      key: own, bundle: own, name: "FoldBar", subLabel: "",
+      key: own, bundle: own, name: "FlipBar", subLabel: "",
       frame: CGRect(x: 1150, y: 4, width: 26, height: 24), isSystem: true)
     for (old, new) in [(0, 1), (1, 0)] {
       check(ownEdge.changingBundles(fromPage: old, toPage: new).contains(own))
       check(ownEdge.changingRightEdgeX(
         fromPage: old, toPage: new, liveItems: [eBat, eWiFi, ownRight]) == nil)
       check(ownEdge.changingRightEdgeX(
-        fromPage: old, toPage: new, liveItems: [eBat, eWiFi, sysFoldBar]) == 1103)
+        fromPage: old, toPage: new, liveItems: [eBat, eWiFi, sysFlipBar]) == 1103)
     }
     ownEdge.setOwnIconPlacement(.alwaysHidden)
     check(!ownEdge.changingBundles(fromPage: 0, toPage: 1).contains(own))

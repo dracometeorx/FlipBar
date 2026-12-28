@@ -39,7 +39,7 @@ struct MenuBarLayoutView: View {
           VStack(alignment: .leading, spacing: 3) {
             Text("需要辅助功能权限")
               .font(.headline)
-            Text("授权后 FoldBar 才能扫描、分类并排序菜单栏图标。")
+            Text("授权后 FlipBar 才能扫描、分类并排序菜单栏图标。")
               .font(.callout)
               .foregroundStyle(.secondary)
           }
@@ -153,7 +153,7 @@ struct MenuBarLayoutView: View {
           bucket: .alwaysHidden,
           title: "始终隐藏区",
           subtitle: store.layout.ownIconPlacement == .alwaysHidden
-            ? "「全部显示」可恢复其他图标，FoldBar 仍隐藏" : "仅在点击「全部显示」时出现",
+            ? "「全部显示」可恢复其他图标，FlipBar 仍隐藏" : "仅在点击「全部显示」时出现",
           tint: Color(red: 0.36, green: 0.44, blue: 0.52),
           showSystemAnchor: false
         )
@@ -476,7 +476,7 @@ struct MenuBarLayoutView: View {
     }
     .help(
       isOwn
-        ? "FoldBar\n拖拽或右键选择常驻、仅在指定页显示或始终隐藏"
+        ? "FlipBar\n拖拽或右键选择常驻、仅在指定页显示或始终隐藏"
         : isSys
         ? "\(item.name)（系统/常驻）\n左右拖拽调整顺序（全页同步）"
         : (showPinnedCue

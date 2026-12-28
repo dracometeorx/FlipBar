@@ -24,7 +24,7 @@ struct SettingsView: View {
           .frame(width: 30, height: 30)
           .shadow(color: .black.opacity(0.14), radius: 2, y: 1)
         VStack(alignment: .leading, spacing: 2) {
-          Text("FoldBar")
+          Text("FlipBar")
             .font(.system(size: 14, weight: .semibold))
           HStack(spacing: 5) {
             Circle()
@@ -74,7 +74,7 @@ struct SettingsView: View {
             .disabled(!store.canEnable)
           }
         }
-        Button("退出 FoldBar") {
+        Button("退出 FlipBar") {
           NSApp.terminate(nil)
         }
         .buttonStyle(.borderless)
@@ -379,7 +379,7 @@ struct SettingsView: View {
       return .page(pages[pages.count > 1 ? 1 : 0].id)
     }()
     return VStack(alignment: .leading, spacing: 8) {
-      Picker("FoldBar 菜单栏图标", selection: placement) {
+      Picker("FlipBar 菜单栏图标", selection: placement) {
         Text("常驻所有页").tag(OwnIconPlacement.alwaysVisible)
         Text("仅在指定页显示").tag(pageMode)
         Text("始终隐藏").tag(OwnIconPlacement.alwaysHidden)
@@ -392,7 +392,7 @@ struct SettingsView: View {
           }
         }
       }
-      Text("隐藏图标时可在菜单栏右侧用滚轮翻页。随时可从聚焦搜索（Spotlight）或「应用程序」打开 FoldBar 进入设置。")
+      Text("隐藏图标时可在菜单栏右侧用滚轮翻页。随时可从聚焦搜索（Spotlight）或「应用程序」打开 FlipBar 进入设置。")
         .font(.caption)
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
@@ -518,7 +518,7 @@ struct SettingsView: View {
       VStack(alignment: .leading, spacing: 10) {
         sectionTitle("安全与恢复")
         settingsCard {
-          Text("FoldBar 仅持有临时的系统菜单栏显示限制，不修改任何系统偏好文件。若找不到菜单栏图标，只需在 Finder 中再次打开 FoldBar，应用会自动恢复全部显示并打开此设置窗口；退出 FoldBar 后系统也会立即解除限制。")
+          Text("FlipBar 仅持有临时的系统菜单栏显示限制，不修改任何系统偏好文件。若找不到菜单栏图标，只需在 Finder 中再次打开 FlipBar，应用会自动恢复全部显示并打开此设置窗口；退出 FlipBar 后系统也会立即解除限制。")
             .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)

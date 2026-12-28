@@ -117,7 +117,7 @@ enum SystemItemInfo {
     bundle: String, identifier: String, title: String
   ) -> (name: String, symbol: String) {
     if bundle == Layout.own {
-      return ("FoldBar", "chevron.down")
+      return ("FlipBar", "chevron.down")
     }
     if bundle == "com.apple.TextInputMenuAgent" {
       return ("输入法", "character.textbox")
@@ -284,7 +284,7 @@ struct LayoutSnapshot: Codable, Equatable {
 }
 
 struct Layout: Equatable {
-  static let own = "org.foldbar.FoldBar"
+  static let own = "org.flipbar.FlipBar"
   static let manageableAppleBundles: Set<String> = ["com.apple.weather.menu"]
 
   private(set) var alwaysVisible: [String] = []
@@ -294,7 +294,7 @@ struct Layout: Equatable {
     MenuPage(id: "page-2", name: "第 2 页", apps: []),
   ]
   private(set) var ownIconPlacement: OwnIconPlacement = .alwaysVisible
-  // The hidden strip is ordered by bundle. Keep FoldBar out of the visibility policy's app lists.
+  // The hidden strip is ordered by bundle. Keep FlipBar out of the visibility policy's app lists.
   private var hiddenOrder: [String] = []
   var alwaysHidden: [String] { hiddenOrder.filter { $0 != Self.own } }
 

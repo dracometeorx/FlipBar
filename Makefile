@@ -5,14 +5,14 @@ test:
 	@bash Scripts/compile.sh test
 icon:
 	@mkdir -p .build
-	@xcrun swiftc -module-cache-path "$${FOLDBAR_CACHE:-$$PWD/.build/cache}" Scripts/Icon.swift -o .build/icon
-	@.build/icon .build/FoldBar.iconset
+	@xcrun swiftc -module-cache-path "$${FLIPBAR_CACHE:-$$PWD/.build/cache}" Scripts/Icon.swift -o .build/icon
+	@.build/icon .build/FlipBar.iconset
 check: test build
 	@plutil -lint Resources/Info.plist
-	@codesign --verify --strict --deep "$${FOLDBAR_PRODUCT:-.build/FoldBar.app}"
+	@codesign --verify --strict --deep "$${FLIPBAR_PRODUCT:-.build/FlipBar.app}"
 install:
 	@bash Scripts/install.sh
 run: build
-	@open "$${FOLDBAR_PRODUCT:-.build/FoldBar.app}"
+	@open "$${FLIPBAR_PRODUCT:-.build/FlipBar.app}"
 clean:
 	@rm -rf .build

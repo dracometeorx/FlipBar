@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-@main @MainActor final class FoldBar: NSObject, NSApplicationDelegate {
+@main @MainActor final class FlipBar: NSObject, NSApplicationDelegate {
   let store = Store()
   private lazy var settingsWindow = SettingsWindowController(store: store)
   private let pageHUD = PageFlipHUD()
@@ -17,7 +17,7 @@ import SwiftUI
 
   static func main() {
     let app = NSApplication.shared
-    let delegate = FoldBar()
+    let delegate = FlipBar()
     app.setActivationPolicy(.accessory)
     app.delegate = delegate
     withExtendedLifetime(delegate) { app.run() }
@@ -26,10 +26,10 @@ import SwiftUI
   func applicationDidFinishLaunching(_ notification: Notification) {
     installMainMenu()
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    item.autosaveName = "FoldBar"
+    item.autosaveName = "FlipBar"
     if let button = item.button {
-      button.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "FoldBar")
-      button.toolTip = "FoldBar · 滚动或点击翻页，右键管理"
+      button.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "FlipBar")
+      button.toolTip = "FlipBar · 滚动或点击翻页，右键管理"
       button.target = self
       button.action = #selector(clicked)
       button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -62,7 +62,7 @@ import SwiftUI
     prefsItem.target = self
     appMenu.addItem(.separator())
     let quitItem = appMenu.addItem(
-      withTitle: "退出 FoldBar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+      withTitle: "退出 FlipBar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     quitItem.target = NSApp
     appMenuItem.submenu = appMenu
     mainMenu.addItem(appMenuItem)
@@ -159,7 +159,7 @@ import SwiftUI
         enableItem.isEnabled = store.canEnable
       }
       let quitItem = menu.addItem(
-        withTitle: "退出 FoldBar", action: #selector(quit), keyEquivalent: "q")
+        withTitle: "退出 FlipBar", action: #selector(quit), keyEquivalent: "q")
       quitItem.target = self
       if let button = item.button {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
@@ -340,9 +340,9 @@ import SwiftUI
       refreshItem.target = self
 
       menu.addItem(.separator())
-      let foldBarItem = menu.addItem(
-        withTitle: "打开 FoldBar 设置…", action: #selector(openFoldBarSettingsFromFocus), keyEquivalent: "")
-      foldBarItem.target = self
+      let flipBarItem = menu.addItem(
+        withTitle: "打开 FlipBar 设置…", action: #selector(openFlipBarSettingsFromFocus), keyEquivalent: "")
+      flipBarItem.target = self
 
       if let button = focusItem?.button {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
@@ -354,7 +354,7 @@ import SwiftUI
   @objc private func openControlCenterFromFocus() { store.openControlCenter() }
   @objc private func openFocusSettingsFromFocus() { store.openFocusSettings() }
   @objc private func refreshFocusFromMenu() { store.refreshFocus() }
-  @objc private func openFoldBarSettingsFromFocus() { showSettings(.permissions) }
+  @objc private func openFlipBarSettingsFromFocus() { showSettings(.permissions) }
   @objc private func enableHiding() { store.setEnabled(true) }
   @objc private func restore() { store.setEnabled(false) }
   @objc private func quit() { NSApp.terminate(nil) }
@@ -367,7 +367,7 @@ import SwiftUI
         target = existing
       } else {
         target = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        target.autosaveName = "FoldBarFocusProxy"
+        target.autosaveName = "FlipBarFocusProxy"
         focusItem = target
       }
       if let button = target.button {
@@ -376,7 +376,7 @@ import SwiftUI
         button.title = ""
         button.imagePosition = .imageOnly
         button.toolTip =
-          "\(store.focusInfo.displayLabel)（FoldBar 代显 · 点击切换专注模式，右键更多，按住 ⌘ 可拖动位置）"
+          "\(store.focusInfo.displayLabel)（FlipBar 代显 · 点击切换专注模式，右键更多，按住 ⌘ 可拖动位置）"
         button.target = self
         button.action = #selector(focusClicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -403,9 +403,9 @@ import SwiftUI
     let config = NSImage.SymbolConfiguration(
       pointSize: 13.5, weight: isActive ? .semibold : .regular)
     let image =
-      NSImage(systemSymbolName: symbolName, accessibilityDescription: "FoldBar")?
+      NSImage(systemSymbolName: symbolName, accessibilityDescription: "FlipBar")?
       .withSymbolConfiguration(config)
-      ?? NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "FoldBar")
+      ?? NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "FlipBar")
     image?.isTemplate = true
     let title = store.appearance.statusItemTitle(
       active: isActive, hiddenCount: count, activePageIndex: store.activePageIndex,
