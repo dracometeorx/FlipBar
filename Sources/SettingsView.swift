@@ -305,6 +305,12 @@ struct SettingsView: View {
               L10n.tr("general.scroll"),
               isOn: Binding(get: { store.scroll }, set: store.setScroll)
             )
+            if store.scroll {
+              Toggle(
+                L10n.tr("general.invertScroll"),
+                isOn: Binding(get: { store.invertScroll }, set: store.setInvertScroll)
+              )
+            }
             Divider()
             HStack {
               Text(L10n.tr("general.autoReturn"))

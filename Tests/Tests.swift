@@ -1987,6 +1987,31 @@ import Foundation
     check(batLayout.batteryWidgetPlacement == .page("page-1"))
     check(batLayout.batteryWidgetBucket() == .page(0))
 
+    // WheelGate.pageDirection tests (physical swipe/wheel direction independent of macOS natural scrolling)
+    // Natural scrolling ON (isDirectionInvertedFromDevice = true):
+    check(WheelGate.pageDirection(scrollingDeltaY: 5.0, isDirectionInvertedFromDevice: true) == 1)
+    check(WheelGate.pageDirection(scrollingDeltaY: -5.0, isDirectionInvertedFromDevice: true) == -1)
+    // Natural scrolling OFF (isDirectionInvertedFromDevice = false):
+    check(WheelGate.pageDirection(scrollingDeltaY: -5.0, isDirectionInvertedFromDevice: false) == 1)
+    check(WheelGate.pageDirection(scrollingDeltaY: 5.0, isDirectionInvertedFromDevice: false) == -1)
+    // User invert toggle reverses both:
+    check(
+      WheelGate.pageDirection(
+        scrollingDeltaY: 5.0, isDirectionInvertedFromDevice: true, invertScroll: true) == -1
+    )
+    check(
+      WheelGate.pageDirection(
+        scrollingDeltaY: -5.0, isDirectionInvertedFromDevice: true, invertScroll: true) == 1
+    )
+    check(
+      WheelGate.pageDirection(
+        scrollingDeltaY: -5.0, isDirectionInvertedFromDevice: false, invertScroll: true) == -1
+    )
+    check(
+      WheelGate.pageDirection(
+        scrollingDeltaY: 5.0, isDirectionInvertedFromDevice: false, invertScroll: true) == 1
+    )
+
     print(
       "\(n) checks passed. MenuBarClientCore configuration only (no activation): \(FBVisibility.checkConfiguration())"
     )

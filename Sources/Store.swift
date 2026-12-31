@@ -36,6 +36,7 @@ import SwiftUI
   @Published var message: String?
   @Published var enabled = UserDefaults.standard.bool(forKey: "enabled")
   @Published var scroll = UserDefaults.standard.object(forKey: "scroll") as? Bool ?? true
+  @Published var invertScroll = UserDefaults.standard.bool(forKey: "invertScroll")
   @Published var swapAutoReturnSeconds: Int
   @Published var newAppPolicy: NewAppPolicy =
     NewAppPolicy(rawValue: UserDefaults.standard.string(forKey: "newAppPolicy") ?? "")
@@ -1134,6 +1135,11 @@ import SwiftUI
     defaults.set(value, forKey: "scroll")
     changeWheel()
     appearanceChanged()
+  }
+
+  func setInvertScroll(_ value: Bool) {
+    invertScroll = value
+    defaults.set(value, forKey: "invertScroll")
   }
 
   func setSwapAutoReturnSeconds(_ seconds: Int) {

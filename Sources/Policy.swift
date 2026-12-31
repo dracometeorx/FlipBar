@@ -1369,6 +1369,15 @@ enum MenuBarReorderPlanner {
 
 struct WheelGate {
   private var last: TimeInterval = -100
+  static func pageDirection(
+    scrollingDeltaY dy: Double,
+    isDirectionInvertedFromDevice: Bool,
+    invertScroll: Bool = false
+  ) -> Int {
+    let physicalDeltaY = isDirectionInvertedFromDevice ? -dy : dy
+    let base = physicalDeltaY < 0 ? 1 : -1
+    return invertScroll ? -base : base
+  }
   mutating func accept(time: TimeInterval, delta: Double, onBar: Bool, momentum: Bool) -> Bool {
     guard onBar, !momentum, abs(delta) >= 0.8, time - last > 0.6 else { return false }
     last = time

@@ -627,7 +627,11 @@ import SwiftUI
     }) else { return }
     let dy = Double(event.scrollingDeltaY)
     guard abs(dy) >= 0.8 else { return }
-    let direction = dy < 0 ? 1 : -1
+    let direction = WheelGate.pageDirection(
+      scrollingDeltaY: dy,
+      isDirectionInvertedFromDevice: event.isDirectionInvertedFromDevice,
+      invertScroll: store.invertScroll
+    )
     let target: Int
     if !store.canEnable && store.swapped {
       target = 0
