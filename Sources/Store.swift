@@ -14,6 +14,8 @@ import SwiftUI
   private var timer: Timer?
   private var focusTimer: Timer?
   private var refreshWork: DispatchWorkItem?
+  private var pendingDiscoveryWork: DispatchWorkItem?
+  private var pendingDiscoveryRetries: [String: Int] = [:]
   private var stale = false
   private var scanningFocus = false
   private let scanner = OperationQueue()
@@ -27,7 +29,8 @@ import SwiftUI
   @Published var screenCaptureGranted = MenuBarSlideTransition.screenCaptureGranted()
   @Published var focusInfo: FocusInfo = .inactive
   @Published var fullDiskAccessGranted: Bool = false
-  @Published var focusDetectionTier: String = L10n.tr("focus.tier.none")
+  @Published var focusTier: FocusDetectionTier = .unauthorized
+  var focusDetectionTier: String { focusTier.localizedTitle }
   @Published var scanning = false
   @Published var conflict: String?
   @Published var message: String?
@@ -65,6 +68,7 @@ import SwiftUI
   var focusChanged: () -> Void = {}
   var swapStateChanged: () -> Void = {}
   var languageChanged: () -> Void = {}
+  var hudAppearanceChanged: () -> Void = {}
   var openSettingsWindow: (SettingsSection) -> Void = { _ in }
   var ownStatusItemFrame: () -> CGRect? = { nil }
   var cancelActiveTransition: () -> Void = {}
@@ -86,7 +90,7 @@ import SwiftUI
   }
   var activePageName: String {
     guard layout.pages.indices.contains(activePageIndex) else { return L10n.tr("page.numbered", 1) }
-    return layout.pages[activePageIndex].name
+    return layout.pages[activePageIndex].localizedDisplayName
   }
 
   init() {
@@ -94,7 +98,6 @@ import SwiftUI
     let savedLang = AppLanguage(rawValue: d.string(forKey: "appLanguage") ?? "") ?? .system
     language = savedLang
     L10n.current = L10n.resolve(savedLang)
-    focusDetectionTier = L10n.tr("focus.tier.none")
     let snapshot = d.data(forKey: "layoutV2").flatMap {
       try? JSONDecoder().decode(LayoutSnapshot.self, from: $0)
     }
@@ -241,8 +244,14 @@ import SwiftUI
     scanner.maxConcurrentOperationCount = 4
     scanner.qualityOfService = .utility
     let center = NSWorkspace.shared.notificationCenter
+    center.addObserver(
+      self,
+      selector: #selector(applicationDidLaunch(_:)),
+      name: NSWorkspace.didLaunchApplicationNotification,
+      object: nil
+    )
     for event in [
-      NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
+      NSWorkspace.didTerminateApplicationNotification,
       NSWorkspace.didWakeNotification,
     ] {
       center.addObserver(self, selector: #selector(changed), name: event, object: nil)
@@ -289,6 +298,18 @@ import SwiftUI
     refreshFocus()
   }
 
+  @objc private func applicationDidLaunch(_ notification: Notification) {
+    if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+      let id = app.bundleIdentifier,
+      Layout.isAutoManagedNewApp(id),
+      !knownBundles.contains(id),
+      !layout.isExplicitlyAssigned(id)
+    {
+      pendingDiscoveryRetries[id] = 3
+    }
+    changed()
+  }
+
   @objc private func changed() {
     refreshWork?.cancel()
     let work = DispatchWorkItem { [weak self] in self?.refresh() }
@@ -309,6 +330,19 @@ import SwiftUI
     }?.localizedName
   }
 
+  func applyFocusProbeResult(_ result: FocusProbeResult) {
+    if fullDiskAccessGranted != result.fullDiskAccessGranted {
+      fullDiskAccessGranted = result.fullDiskAccessGranted
+    }
+    if focusTier != result.activeTier {
+      focusTier = result.activeTier
+    }
+    if focusInfo != result.info {
+      focusInfo = result.info
+      focusChanged()
+    }
+  }
+
   func refreshFocus() {
     guard !scanningFocus else { return }
     scanningFocus = true
@@ -317,16 +351,7 @@ import SwiftUI
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         self.scanningFocus = false
-        if self.fullDiskAccessGranted != result.fullDiskAccessGranted {
-          self.fullDiskAccessGranted = result.fullDiskAccessGranted
-        }
-        if self.focusDetectionTier != result.activeTier {
-          self.focusDetectionTier = result.activeTier
-        }
-        if self.focusInfo != result.info {
-          self.focusInfo = result.info
-          self.focusChanged()
-        }
+        self.applyFocusProbeResult(result)
       }
     }
   }
@@ -435,6 +460,30 @@ import SwiftUI
           self.save()
         }
       }
+      let discoveredSet = Set(discoveredBundles)
+      let liveRunning = self.runningIDs()
+      self.pendingDiscoveryRetries = self.pendingDiscoveryRetries.filter { id, _ in
+        !discoveredSet.contains(id)
+          && !self.knownBundles.contains(id)
+          && !self.layout.isExplicitlyAssigned(id)
+          && liveRunning.contains(id)
+      }
+      if !self.pendingDiscoveryRetries.isEmpty {
+        var nextRetries: [String: Int] = [:]
+        for (id, remaining) in self.pendingDiscoveryRetries where remaining > 1 {
+          nextRetries[id] = remaining - 1
+        }
+        self.pendingDiscoveryRetries = nextRetries
+        self.pendingDiscoveryWork?.cancel()
+        let retry = DispatchWorkItem { [weak self] in
+          self?.refresh()
+        }
+        self.pendingDiscoveryWork = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: retry)
+      } else {
+        self.pendingDiscoveryWork?.cancel()
+        self.pendingDiscoveryWork = nil
+      }
       if !self.reordering {
         self.updateVisibility()
       }
@@ -508,14 +557,14 @@ import SwiftUI
     language = newLanguage
     defaults.set(newLanguage.rawValue, forKey: "appLanguage")
     L10n.current = L10n.resolve(newLanguage)
-    focusDetectionTier =
-      fullDiskAccessGranted
-      ? L10n.tr("focus.tier.fda")
-      : (focusInfo.isActive ? L10n.tr("focus.tier.ax") : L10n.tr("focus.tier.none"))
     languageChanged()
     appearanceChanged()
     focusChanged()
+    hudAppearanceChanged()
     objectWillChange.send()
+    if trusted && !reordering {
+      refresh()
+    }
   }
 
   func refreshLoginItemStatus() {
@@ -935,37 +984,44 @@ import SwiftUI
   func setHUDTheme(_ theme: HUDTheme) {
     appearance.hudTheme = theme
     defaults.set(theme.rawValue, forKey: "hudTheme")
+    hudAppearanceChanged()
   }
 
   func setHUDTintIntensity(_ value: Double) {
     let clamped = HUDStyleMath.clampedTint(value)
     appearance.hudTintIntensity = clamped
     defaults.set(clamped, forKey: "hudTintIntensity")
+    hudAppearanceChanged()
   }
 
   func setHUDTintColor(_ color: HUDTintColor) {
     appearance.hudTintColor = color
     defaults.set(color.rawValue, forKey: "hudTintColor")
+    hudAppearanceChanged()
   }
 
   func setHUDIndicatorStyle(_ style: HUDIndicatorStyle) {
     appearance.hudIndicatorStyle = style
     defaults.set(style.rawValue, forKey: "hudIndicatorStyle")
+    hudAppearanceChanged()
   }
 
   func setHapticFeedback(_ value: Bool) {
     appearance.hapticFeedback = value
     defaults.set(value, forKey: "hapticFeedback")
+    hudAppearanceChanged()
   }
 
   func setDockGlowEnabled(_ value: Bool) {
     appearance.dockGlowEnabled = value
     defaults.set(value, forKey: "dockGlowEnabled")
+    hudAppearanceChanged()
   }
 
   func setDockGlowColor(_ color: HUDTintColor) {
     appearance.dockGlowColor = color
     defaults.set(color.rawValue, forKey: "dockGlowColor")
+    hudAppearanceChanged()
   }
 
   func previewHUD() {
@@ -1073,6 +1129,9 @@ import SwiftUI
   }
 
   func stop() {
+    pendingDiscoveryWork?.cancel()
+    pendingDiscoveryWork = nil
+    pendingDiscoveryRetries.removeAll()
     cancelActiveTransition()
     activePageIndex = 0
     releaseLease()
@@ -1158,7 +1217,7 @@ import SwiftUI
     guard trusted, enabled, canEnable, !reordering, layout.pages.indices.contains(pageIndex) else {
       return
     }
-    let pageName = layout.pages[pageIndex].name
+    let pageName = layout.pages[pageIndex].localizedDisplayName
     reordering = true
     reorderMessage = L10n.tr("store.reorder.applying", pageName)
     let savedCursor = MenuBarReorderer.currentCursorLocation()

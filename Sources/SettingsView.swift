@@ -368,9 +368,9 @@ struct SettingsView: View {
 
   private var statusSummarySubtitle: String {
     if !store.trusted { return L10n.tr("general.status.needsAX.subtitle") }
-    if store.layout.order.isEmpty { return L10n.tr("general.status.empty.subtitle") }
+    if !store.layout.hasConfiguredHiddenApps { return L10n.tr("general.status.empty.subtitle") }
     if store.active { return L10n.tr("general.status.active.subtitle") }
-    return L10n.tr("general.status.paused.subtitle", store.layout.order.count)
+    return L10n.tr("general.status.paused.subtitle", store.layout.configuredHiddenCount)
   }
 
   // MARK: - Appearance
@@ -796,7 +796,7 @@ struct SettingsView: View {
       if case .page = placement.wrappedValue {
         Picker(L10n.tr("appearance.ownIcon.pagePicker"), selection: placement) {
           ForEach(pages) { page in
-            Text(page.name).tag(OwnIconPlacement.page(page.id))
+            Text(page.localizedDisplayName).tag(OwnIconPlacement.page(page.id))
           }
         }
       }

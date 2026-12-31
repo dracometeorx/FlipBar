@@ -311,6 +311,37 @@ enum HUDPlacementMath {
     case .right: CGPoint(x: distance, y: 0)
     }
   }
+
+  static func selectTargetScreenIndex(
+    pointer: CGPoint,
+    hudFrame: CGRect,
+    screenFrames: [CGRect],
+    lastIndex: Int?
+  ) -> Int? {
+    guard !screenFrames.isEmpty else { return nil }
+    if let pointerIdx = screenFrames.firstIndex(where: { $0.contains(pointer) }) {
+      return pointerIdx
+    }
+    var bestIdx: Int?
+    var bestArea: CGFloat = 0
+    for (idx, frame) in screenFrames.enumerated() {
+      let inter = frame.intersection(hudFrame)
+      if !inter.isNull && !inter.isEmpty {
+        let area = inter.width * inter.height
+        if area > bestArea {
+          bestArea = area
+          bestIdx = idx
+        }
+      }
+    }
+    if let bestIdx {
+      return bestIdx
+    }
+    if let lastIndex, screenFrames.indices.contains(lastIndex) {
+      return lastIndex
+    }
+    return 0
+  }
 }
 
 struct AppearanceConfig: Equatable {
@@ -447,6 +478,13 @@ enum PermissionGuideKind: String, CaseIterable, Identifiable, Equatable {
     case .screenRecording, .fullDiskAccess: true
     }
   }
+
+  var supportsAutoRegistration: Bool {
+    switch self {
+    case .accessibility, .screenRecording: true
+    case .fullDiskAccess: false
+    }
+  }
 }
 
 enum PermissionGuideAnchorEdge: Equatable {
@@ -518,9 +556,36 @@ enum PermissionGuideMath {
       return PermissionGuidePlacement(origin: CGPoint(x: leftX.rounded(), y: y), edge: .left)
     }
 
-    return PermissionGuidePlacement(
-      origin: CGPoint(x: clampX(target.midX - panelSize.width / 2), y: clampY(belowY)),
-      edge: .below
-    )
+    // All 4 directions would overlap the target window; pick the clamped candidate with minimum overlap area.
+    let candidates: [PermissionGuidePlacement] = [
+      PermissionGuidePlacement(
+        origin: CGPoint(x: clampX(target.midX - panelSize.width / 2), y: clampY(belowY)),
+        edge: .below
+      ),
+      PermissionGuidePlacement(
+        origin: CGPoint(x: clampX(rightX), y: clampY(target.midY - panelSize.height / 2)),
+        edge: .right
+      ),
+      PermissionGuidePlacement(
+        origin: CGPoint(x: clampX(leftX), y: clampY(target.midY - panelSize.height / 2)),
+        edge: .left
+      ),
+      PermissionGuidePlacement(
+        origin: CGPoint(x: clampX(target.midX - panelSize.width / 2), y: clampY(aboveY)),
+        edge: .above
+      ),
+    ]
+    var best = candidates[0]
+    var bestArea = CGFloat.greatestFiniteMagnitude
+    for candidate in candidates {
+      let rect = CGRect(origin: candidate.origin, size: panelSize)
+      let inter = rect.intersection(target)
+      let area = (inter.isNull || inter.isEmpty) ? 0 : (inter.width * inter.height)
+      if area < bestArea {
+        bestArea = area
+        best = candidate
+      }
+    }
+    return best
   }
 }

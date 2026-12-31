@@ -1623,6 +1623,9 @@ import Foundation
     check(!PermissionGuideKind.accessibility.mayRequireRelaunch)
     check(PermissionGuideKind.screenRecording.mayRequireRelaunch)
     check(PermissionGuideKind.fullDiskAccess.mayRequireRelaunch)
+    check(PermissionGuideKind.accessibility.supportsAutoRegistration)
+    check(PermissionGuideKind.screenRecording.supportsAutoRegistration)
+    check(!PermissionGuideKind.fullDiskAccess.supportsAutoRegistration)
 
     let akRect = PermissionGuideMath.quartzToAppKit(
       CGRect(x: 200, y: 100, width: 700, height: 500),
@@ -1678,6 +1681,83 @@ import Foundation
     check(fallback.edge == .fallback)
     check(fallback.origin.x == 524)
     check(fallback.origin.y >= visible.minY + 10)
+
+    // M4: Multi-display target screen selection prioritizes pointer, then intersection, then lastIndex
+    let mainDisp = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let rightDisp = CGRect(x: 1440, y: 0, width: 1920, height: 1080)
+    let displays = [mainDisp, rightDisp]
+    // Pointer inside rightDisp even though HUD midpoint overshoots past rightDisp's right edge
+    check(
+      HUDPlacementMath.selectTargetScreenIndex(
+        pointer: CGPoint(x: 3340, y: 500),
+        hudFrame: CGRect(x: 3320, y: 490, width: 140, height: 26),
+        screenFrames: displays,
+        lastIndex: 0
+      ) == 1
+    )
+    // Pointer in dead gap above mainDisp -> pick screen with largest intersection area (rightDisp)
+    check(
+      HUDPlacementMath.selectTargetScreenIndex(
+        pointer: CGPoint(x: 1400, y: 1200),
+        hudFrame: CGRect(x: 1400, y: 500, width: 160, height: 26),
+        screenFrames: displays,
+        lastIndex: 0
+      ) == 1
+    )
+    // Completely off-screen with valid lastIndex -> keep lastIndex
+    check(
+      HUDPlacementMath.selectTargetScreenIndex(
+        pointer: CGPoint(x: 5000, y: 5000),
+        hudFrame: CGRect(x: 5000, y: 5000, width: 120, height: 26),
+        screenFrames: displays,
+        lastIndex: 1
+      ) == 1
+    )
+
+    // M5: All 4 sides blocked -> pick minimum overlap area instead of burying 90% under Settings
+    let tightSettings = CGRect(x: 370, y: 80, width: 700, height: 730)
+    let tightGuideSize = CGSize(width: 392, height: 300)
+    let minOverlap = PermissionGuideMath.dockedPlacement(
+      targetWindowFrame: tightSettings,
+      panelSize: tightGuideSize,
+      visibleScreenFrame: visible
+    )
+    let placedRect = CGRect(origin: minOverlap.origin, size: tightGuideSize)
+    let overlapRect = placedRect.intersection(tightSettings)
+    let overlapArea = (overlapRect.isNull || overlapRect.isEmpty) ? 0 : (overlapRect.width * overlapRect.height)
+    let naiveBelowRect = CGRect(x: 524, y: 50, width: 392, height: 300)
+    let naiveBelowOverlap = naiveBelowRect.intersection(tightSettings)
+    let naiveBelowArea = naiveBelowOverlap.width * naiveBelowOverlap.height
+    check(overlapArea < naiveBelowArea)
+
+    // M7: MenuPage dynamic default page names switch cleanly across languages without touching custom names
+    check(MenuPage.defaultPageNumber(for: "第 1 页") == 1)
+    check(MenuPage.defaultPageNumber(for: "Page 2") == 2)
+    check(MenuPage.defaultPageNumber(for: "  page 10 ") == 10)
+    check(MenuPage.defaultPageNumber(for: "Work Tools") == nil)
+    check(MenuPage.defaultPageNumber(for: "工作区") == nil)
+    let pZh = MenuPage(id: "p1", name: "第 1 页", apps: [])
+    let pEn = MenuPage(id: "p2", name: "Page 2", apps: [])
+    let pCustom = MenuPage(id: "p3", name: "工作", apps: [])
+    let savedL = L10n.current
+    L10n.current = .en
+    check(pZh.localizedDisplayName == "Page 1")
+    check(pEn.localizedDisplayName == "Page 2")
+    check(pCustom.localizedDisplayName == "工作")
+    L10n.current = .zhHans
+    check(pZh.localizedDisplayName == "第 1 页")
+    check(pEn.localizedDisplayName == "第 2 页")
+    check(pCustom.localizedDisplayName == "工作")
+    L10n.current = savedL
+
+    // L3: Layout.hasConfiguredHiddenApps & configuredHiddenCount include alwaysHidden
+    var hiddenOnlyLayout = Layout([])
+    check(!hiddenOnlyLayout.hasConfiguredHiddenApps)
+    check(hiddenOnlyLayout.configuredHiddenCount == 0)
+    hiddenOnlyLayout.assign("only.hidden", to: .alwaysHidden)
+    check(hiddenOnlyLayout.order.isEmpty)
+    check(hiddenOnlyLayout.hasConfiguredHiddenApps)
+    check(hiddenOnlyLayout.configuredHiddenCount == 1)
 
     print(
       "\(n) checks passed. MenuBarClientCore configuration only (no activation): \(FBVisibility.checkConfiguration())"

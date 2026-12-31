@@ -240,6 +240,26 @@ struct MenuPage: Identifiable, Equatable, Codable {
     apps = try container.decodeIfPresent([String].self, forKey: .apps) ?? []
     itemOrder = try container.decodeIfPresent([String].self, forKey: .itemOrder) ?? []
   }
+
+  static func defaultPageNumber(for name: String) -> Int? {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.hasPrefix("第"), trimmed.hasSuffix("页") {
+      let inner = trimmed.dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
+      if let n = Int(inner), n > 0 { return n }
+    }
+    if trimmed.lowercased().hasPrefix("page ") {
+      let inner = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
+      if let n = Int(inner), n > 0 { return n }
+    }
+    return nil
+  }
+
+  var localizedDisplayName: String {
+    if let n = Self.defaultPageNumber(for: name) {
+      return L10n.tr("page.numbered", n)
+    }
+    return name
+  }
 }
 
 struct LayoutSnapshot: Codable, Equatable {
@@ -301,6 +321,14 @@ struct Layout: Equatable {
   // Compatibility view: apps placed in secondary pages (Page 2+).
   var order: [String] {
     pages.dropFirst().flatMap(\.apps)
+  }
+
+  var configuredHiddenCount: Int {
+    order.count + alwaysHidden.count
+  }
+
+  var hasConfiguredHiddenApps: Bool {
+    configuredHiddenCount > 0
   }
 
   var snapshot: LayoutSnapshot {

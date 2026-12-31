@@ -1,10 +1,24 @@
 import AppKit
 import Foundation
 
+enum FocusDetectionTier: Equatable {
+  case fullDiskAccess
+  case accessibilityFallback
+  case unauthorized
+
+  var localizedTitle: String {
+    switch self {
+    case .fullDiskAccess: L10n.tr("focus.tier.fda")
+    case .accessibilityFallback: L10n.tr("focus.tier.ax")
+    case .unauthorized: L10n.tr("focus.tier.none")
+    }
+  }
+}
+
 struct FocusProbeResult: Equatable {
   let info: FocusInfo
   let fullDiskAccessGranted: Bool
-  let activeTier: String
+  let activeTier: FocusDetectionTier
 }
 
 enum FocusDetector {
@@ -37,7 +51,7 @@ enum FocusDetector {
         return FocusProbeResult(
           info: parsed,
           fullDiskAccessGranted: true,
-          activeTier: L10n.tr("focus.tier.fda")
+          activeTier: .fullDiskAccess
         )
       }
       let axInfo = MenuAccess.scanFocus()
@@ -45,13 +59,13 @@ enum FocusDetector {
         return FocusProbeResult(
           info: axInfo,
           fullDiskAccessGranted: true,
-          activeTier: L10n.tr("focus.tier.ax")
+          activeTier: .accessibilityFallback
         )
       }
       return FocusProbeResult(
         info: .inactive,
         fullDiskAccessGranted: true,
-        activeTier: L10n.tr("focus.tier.fda")
+        activeTier: .fullDiskAccess
       )
     }
 
@@ -60,13 +74,13 @@ enum FocusDetector {
       return FocusProbeResult(
         info: axInfo,
         fullDiskAccessGranted: false,
-        activeTier: L10n.tr("focus.tier.ax")
+        activeTier: .accessibilityFallback
       )
     }
     return FocusProbeResult(
       info: .inactive,
       fullDiskAccessGranted: false,
-      activeTier: L10n.tr("focus.tier.none")
+      activeTier: .unauthorized
     )
   }
 }

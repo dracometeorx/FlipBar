@@ -20,7 +20,21 @@ enum ResolvedLanguage: String, Equatable {
 }
 
 enum L10n {
-  static var current: ResolvedLanguage = .zhHans
+  private static let lock = NSLock()
+  private static var _current: ResolvedLanguage = .zhHans
+
+  static var current: ResolvedLanguage {
+    get {
+      lock.lock()
+      defer { lock.unlock() }
+      return _current
+    }
+    set {
+      lock.lock()
+      defer { lock.unlock() }
+      _current = newValue
+    }
+  }
 
   static func resolve(
     _ pref: AppLanguage,
@@ -323,15 +337,17 @@ enum L10n {
     "permGuide.kind.fda.title": "完全磁盘访问",
     "permGuide.kind.fda.short": "完全磁盘",
     "permGuide.kind.fda.subtitle": "用于只读本地专注模式数据库以精准还原图标",
-    "permGuide.instruction.below": "按住下方图标，向上拖入「系统设置」列表即可添加",
-    "permGuide.instruction.above": "按住下方图标，向下拖入「系统设置」列表即可添加",
-    "permGuide.instruction.left": "按住下方图标，向右拖入「系统设置」列表即可添加",
-    "permGuide.instruction.right": "按住下方图标，向左拖入「系统设置」列表即可添加",
-    "permGuide.badge.subtitle": "拖动到系统设置列表 · 免点 +",
+    "permGuide.instruction.autoRegister": "已自动向系统请求注册，请在「系统设置」列表中打开 FlipBar 开关；若未显示，点左下角「+」后把下方图标拖进文件选择框",
+    "permGuide.instruction.below": "先在「隐私与安全性」中点进「完全磁盘访问」→ 点左下角「+」，再按住下方图标向上拖进文件选择框",
+    "permGuide.instruction.above": "先在「隐私与安全性」中点进「完全磁盘访问」→ 点左下角「+」，再按住下方图标向下拖进文件选择框",
+    "permGuide.instruction.left": "先在「隐私与安全性」中点进「完全磁盘访问」→ 点左下角「+」，再按住下方图标向右拖进文件选择框",
+    "permGuide.instruction.right": "先在「隐私与安全性」中点进「完全磁盘访问」→ 点左下角「+」，再按住下方图标向左拖进文件选择框",
+    "permGuide.badge.subtitle": "拖入「+」文件选择框快速定位（旧版系统可直接拖入列表）",
     "permGuide.tip.alreadyListed": "若列表中已存在 FlipBar，直接打开开关即可。",
     "permGuide.tip.relaunch": "授予后若系统提示「退出并重新打开」，点击即可生效。",
     "permGuide.tip.installFirst": "建议先将 FlipBar 安装到「应用程序」再进行拖拽授权。",
     "permGuide.action.openSettings": "打开系统设置",
+    "permGuide.action.revealFinder": "在 Finder 中显示",
     "permGuide.action.recheck": "重新检查",
     "permGuide.status.granted": "已授权",
     "permGuide.status.waiting": "等待系统设置授权…",
@@ -613,15 +629,17 @@ enum L10n {
     "permGuide.kind.fda.title": "Full Disk Access",
     "permGuide.kind.fda.short": "Full Disk",
     "permGuide.kind.fda.subtitle": "Optional: reads Focus DB for exact mode names & symbols",
-    "permGuide.instruction.below": "Hold the icon below and drag up into the System Settings list",
-    "permGuide.instruction.above": "Hold the icon below and drag down into the System Settings list",
-    "permGuide.instruction.left": "Hold the icon below and drag right into the System Settings list",
-    "permGuide.instruction.right": "Hold the icon below and drag left into the System Settings list",
-    "permGuide.badge.subtitle": "Drag into Settings list · skip the + button",
+    "permGuide.instruction.autoRegister": "FlipBar requested access—toggle it on in System Settings. If unlisted, click \"+\" and drop the badge below into the file picker.",
+    "permGuide.instruction.below": "Open Full Disk Access in Privacy & Security, click \"+\", then drag the badge below up into the file picker",
+    "permGuide.instruction.above": "Open Full Disk Access in Privacy & Security, click \"+\", then drag the badge below down into the file picker",
+    "permGuide.instruction.left": "Open Full Disk Access in Privacy & Security, click \"+\", then drag the badge below right into the file picker",
+    "permGuide.instruction.right": "Open Full Disk Access in Privacy & Security, click \"+\", then drag the badge below left into the file picker",
+    "permGuide.badge.subtitle": "Drag into the \"+\" file picker to jump straight to FlipBar",
     "permGuide.tip.alreadyListed": "If FlipBar is already listed, just toggle its switch on.",
     "permGuide.tip.relaunch": "If macOS prompts to Quit & Reopen, click it to apply.",
     "permGuide.tip.installFirst": "Move FlipBar to /Applications before dragging to grant.",
     "permGuide.action.openSettings": "Open Settings",
+    "permGuide.action.revealFinder": "Show in Finder",
     "permGuide.action.recheck": "Recheck",
     "permGuide.status.granted": "Allowed",
     "permGuide.status.waiting": "Waiting for permission…",

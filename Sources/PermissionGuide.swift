@@ -30,14 +30,9 @@ import SwiftUI
 
   private static func resolveAppURL() -> (url: URL, installed: Bool) {
     let current = Bundle.main.bundleURL.resolvingSymlinksInPath()
-    if current.path.hasPrefix("/Applications/") && FileManager.default.fileExists(atPath: current.path) {
-      return (current, true)
-    }
-    let installedURL = URL(fileURLWithPath: "/Applications/FlipBar.app")
-    if FileManager.default.fileExists(atPath: installedURL.path) {
-      return (installedURL, true)
-    }
-    return (current, false)
+    let installed = current.path.hasPrefix("/Applications/")
+      && FileManager.default.fileExists(atPath: current.path)
+    return (current, installed)
   }
 }
 
@@ -70,6 +65,7 @@ final class DraggableAppBadgeNSView: NSView, NSDraggingSource {
   private var isPressed = false
   private var dragOrigin: NSPoint?
   private var didStartDragging = false
+  private var cursorPushed = false
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -188,6 +184,33 @@ final class DraggableAppBadgeNSView: NSView, NSDraggingSource {
     true
   }
 
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden, alphaValue > 0 else { return nil }
+    let local = convert(point, from: superview)
+    return bounds.contains(local) ? self : nil
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow == nil {
+      popClosedHandCursorIfNeeded()
+    }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  private func pushClosedHandCursor() {
+    guard !cursorPushed else { return }
+    NSCursor.closedHand.push()
+    cursorPushed = true
+  }
+
+  private func popClosedHandCursorIfNeeded() {
+    guard cursorPushed else { return }
+    NSCursor.pop()
+    cursorPushed = false
+  }
+
   override func mouseEntered(with event: NSEvent) {
     isHovered = true
     updateAppearance()
@@ -202,7 +225,7 @@ final class DraggableAppBadgeNSView: NSView, NSDraggingSource {
     dragOrigin = convert(event.locationInWindow, from: nil)
     didStartDragging = false
     isPressed = true
-    NSCursor.closedHand.push()
+    pushClosedHandCursor()
     updateAppearance()
   }
 
@@ -213,7 +236,7 @@ final class DraggableAppBadgeNSView: NSView, NSDraggingSource {
     guard dist >= 3 else { return }
 
     didStartDragging = true
-    let item = NSDraggingItem(pasteboardWriter: appURL as NSURL)
+    let item = NSDraggingItem(pasteboardWriter: appURL.standardizedFileURL as NSURL)
 
     let iconSize: CGFloat = 52
     let baseIcon =
@@ -239,9 +262,7 @@ final class DraggableAppBadgeNSView: NSView, NSDraggingSource {
   }
 
   override func mouseUp(with event: NSEvent) {
-    if dragOrigin != nil {
-      NSCursor.pop()
-    }
+    popClosedHandCursorIfNeeded()
     dragOrigin = nil
     didStartDragging = false
     isPressed = false
@@ -252,7 +273,7 @@ final class DraggableAppBadgeNSView: NSView, NSDraggingSource {
     _ session: NSDraggingSession,
     sourceOperationMaskFor context: NSDraggingContext
   ) -> NSDragOperation {
-    .copy
+    [.copy, .link, .generic]
   }
 
   func draggingSession(
@@ -263,7 +284,7 @@ final class DraggableAppBadgeNSView: NSView, NSDraggingSource {
     dragOrigin = nil
     didStartDragging = false
     isPressed = false
-    NSCursor.pop()
+    popClosedHandCursorIfNeeded()
     updateAppearance()
     onDragStateChanged?(false)
   }
@@ -366,15 +387,19 @@ struct PermissionGuideContentView: View {
   @ObservedObject var store: Store
   let onSelectKind: (PermissionGuideKind) -> Void
   let onOpenSettings: () -> Void
+  let onRevealInFinder: () -> Void
   let onRecheck: () -> Void
   let onClose: () -> Void
 
   private var instructionKey: String {
+    if model.kind.supportsAutoRegistration {
+      return "permGuide.instruction.autoRegister"
+    }
     switch model.anchorEdge {
-    case .above: "permGuide.instruction.above"
-    case .left: "permGuide.instruction.left"
-    case .right: "permGuide.instruction.right"
-    case .below, .fallback: "permGuide.instruction.below"
+    case .above: return "permGuide.instruction.above"
+    case .left: return "permGuide.instruction.left"
+    case .right: return "permGuide.instruction.right"
+    case .below, .fallback: return "permGuide.instruction.below"
     }
   }
 
@@ -513,7 +538,7 @@ struct PermissionGuideContentView: View {
           }
         }
 
-        HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
           HStack(spacing: 5) {
             Circle()
               .fill(model.isGranted ? Color.green : Color.orange)
@@ -525,12 +550,17 @@ struct PermissionGuideContentView: View {
             )
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
+            Spacer()
+            Button(L10n.tr("permGuide.action.recheck"), action: onRecheck)
+              .controlSize(.small)
           }
-          Spacer()
-          Button(L10n.tr("permGuide.action.openSettings"), action: onOpenSettings)
-            .controlSize(.small)
-          Button(L10n.tr("permGuide.action.recheck"), action: onRecheck)
-            .controlSize(.small)
+          HStack(spacing: 8) {
+            Button(L10n.tr("permGuide.action.revealFinder"), action: onRevealInFinder)
+              .controlSize(.small)
+            Spacer()
+            Button(L10n.tr("permGuide.action.openSettings"), action: onOpenSettings)
+              .controlSize(.small)
+          }
         }
       }
     }
@@ -570,11 +600,17 @@ private final class GuidePanel: NSPanel {
   private var weakStore: Store?
   private var wasInitiallyGranted = false
   private var checkingFDA = false
+  private var visibilityGeneration: UInt64 = 0
+  private var userMovedPanel = false
+  private var lastProgrammaticOrigin: CGPoint?
 
   private let panelWidth: CGFloat = 392
 
   func show(kind: PermissionGuideKind, store: Store, openSettings: Bool = true) {
     weakStore = store
+    visibilityGeneration &+= 1
+    userMovedPanel = false
+    lastProgrammaticOrigin = nil
     autoDismissWork?.cancel()
     autoDismissWork = nil
     model.refreshAppURL()
@@ -599,7 +635,7 @@ private final class GuidePanel: NSPanel {
       p.level = .floating
       p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
       p.hidesOnDeactivate = false
-      p.isMovableByWindowBackground = false
+      p.isMovableByWindowBackground = true
       p.animationBehavior = .utilityWindow
 
       let root = PermissionGuideContentView(
@@ -611,6 +647,10 @@ private final class GuidePanel: NSPanel {
         onOpenSettings: { [weak self] in
           guard let self else { return }
           self.openSystemSettings(for: self.model.kind)
+        },
+        onRevealInFinder: { [weak self] in
+          guard let self else { return }
+          NSWorkspace.shared.activateFileViewerSelecting([self.model.dragAppURL])
         },
         onRecheck: { [weak self] in
           self?.pollPermissionNow(force: true)
@@ -645,6 +685,8 @@ private final class GuidePanel: NSPanel {
   }
 
   func hide() {
+    visibilityGeneration &+= 1
+    let gen = visibilityGeneration
     autoDismissWork?.cancel()
     autoDismissWork = nil
     stopTimers()
@@ -658,13 +700,15 @@ private final class GuidePanel: NSPanel {
       },
       completionHandler: { [weak self] in
         Task { @MainActor in
-          self?.panel?.orderOut(nil)
+          guard let self, gen == self.visibilityGeneration else { return }
+          self.panel?.orderOut(nil)
         }
       }
     )
   }
 
   func hideImmediate() {
+    visibilityGeneration &+= 1
     autoDismissWork?.cancel()
     autoDismissWork = nil
     stopTimers()
@@ -674,6 +718,8 @@ private final class GuidePanel: NSPanel {
   }
 
   private func switchKind(to kind: PermissionGuideKind, openSettings: Bool) {
+    userMovedPanel = false
+    lastProgrammaticOrigin = nil
     autoDismissWork?.cancel()
     autoDismissWork = nil
     model.kind = kind
@@ -691,6 +737,20 @@ private final class GuidePanel: NSPanel {
   }
 
   private func openSystemSettings(for kind: PermissionGuideKind) {
+    switch kind {
+    case .accessibility:
+      if !MenuAccess.trusted() {
+        let opts =
+          [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(opts)
+      }
+    case .screenRecording:
+      if !MenuBarSlideTransition.screenCaptureGranted() {
+        _ = CGRequestScreenCaptureAccess()
+      }
+    case .fullDiskAccess:
+      break
+    }
     if let url = URL(string: kind.settingsURLString) {
       NSWorkspace.shared.open(url)
     }
@@ -768,6 +828,7 @@ private final class GuidePanel: NSPanel {
         DispatchQueue.main.async { [weak self] in
           guard let self else { return }
           self.checkingFDA = false
+          store.applyFocusProbeResult(result)
           guard self.model.kind == .fullDiskAccess else { return }
           self.applyPollResult(
             kind: .fullDiskAccess,
@@ -850,10 +911,22 @@ private final class GuidePanel: NSPanel {
 
   private func repositionPanel(animated: Bool) {
     guard let panel, !model.isDragging else { return }
+
+    if let last = lastProgrammaticOrigin,
+      panel.isVisible,
+      hypot(panel.frame.origin.x - last.x, panel.frame.origin.y - last.y) > 4.0
+    {
+      userMovedPanel = true
+    }
+
     let targetRect = systemSettingsWindowFrameAppKit()
     let found = targetRect != nil
     if model.systemSettingsFound != found {
       model.systemSettingsFound = found
+    }
+
+    if userMovedPanel {
+      return
     }
 
     hostingView?.layoutSubtreeIfNeeded()
@@ -886,8 +959,12 @@ private final class GuidePanel: NSPanel {
       + abs(current.origin.y - nextFrame.origin.y)
       + abs(current.size.width - nextFrame.size.width)
       + abs(current.size.height - nextFrame.size.height)
-    guard delta > 1.0 else { return }
+    guard delta > 1.0 else {
+      lastProgrammaticOrigin = current.origin
+      return
+    }
 
+    lastProgrammaticOrigin = nextFrame.origin
     if animated && panel.isVisible {
       NSAnimationContext.runAnimationGroup { ctx in
         ctx.duration = 0.14

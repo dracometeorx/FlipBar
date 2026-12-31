@@ -142,7 +142,7 @@ struct MenuBarLayoutView: View {
         ForEach(Array(store.layout.pages.enumerated()), id: \.element.id) { idx, page in
           stripSection(
             bucket: .page(idx),
-            title: page.name,
+            title: page.localizedDisplayName,
             subtitle: idx == 0 ? L10n.tr("layout.page0.subtitle") : L10n.tr("layout.pageN.subtitle"),
             tint: Color(red: 0.16, green: 0.45, blue: 0.72),
             showSystemAnchor: true
@@ -253,7 +253,7 @@ struct MenuBarLayoutView: View {
           if store.renamingPageIndex != idx {
             Button {
               store.renamingPageIndex = idx
-              store.pageNameDraft = store.layout.pages[idx].name
+              store.pageNameDraft = store.layout.pages[idx].localizedDisplayName
             } label: {
               Image(systemName: "pencil")
                 .font(.system(size: 11))
@@ -528,9 +528,13 @@ struct MenuBarLayoutView: View {
             store.assign(item.bundle, to: .page(idx))
           } label: {
             if actualBucket == .page(idx) {
-              Label(page.name, systemImage: "checkmark")
+              Label(page.localizedDisplayName, systemImage: "checkmark")
             } else {
-              Text(isOwn ? L10n.tr("layout.ctx.showOnlyOn", page.name) : L10n.tr("layout.ctx.moveToPage", page.name))
+              Text(
+                isOwn
+                  ? L10n.tr("layout.ctx.showOnlyOn", page.localizedDisplayName)
+                  : L10n.tr("layout.ctx.moveToPage", page.localizedDisplayName)
+              )
             }
           }
         }

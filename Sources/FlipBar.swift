@@ -46,6 +46,16 @@ import SwiftUI
       self.updateStatusButton()
       self.updateFocusStatusItem()
     }
+    store.hudAppearanceChanged = { [weak self] in
+      guard let self else { return }
+      self.pageHUD.updateRepositionAppearance(self.store.appearance)
+    }
+    pageHUD.onExitRepositionMode = { [weak self] in
+      guard let self else { return }
+      if self.store.isRepositioningHUD {
+        self.store.isRepositioningHUD = false
+      }
+    }
     store.openSettingsWindow = { [weak self] section in self?.showSettings(section) }
     store.ownStatusItemFrame = { [weak self] in self?.ownStatusItemQuartzFrame() }
     store.cancelActiveTransition = { [weak self] in self?.barTransition.hideImmediate() }
@@ -102,7 +112,7 @@ import SwiftUI
     updateStatusButton()
     updateFocusStatusItem()
     installScroll()
-    if !store.trusted || store.layout.order.isEmpty {
+    if !store.trusted || !store.layout.hasConfiguredHiddenApps {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
         self?.showSettings(self?.store.trusted == true ? .icons : .permissions)
       }
@@ -188,7 +198,7 @@ import SwiftUI
       if store.enabled {
         for (index, page) in store.layout.pages.enumerated() {
           let pageItem = menu.addItem(
-            withTitle: page.name, action: #selector(jumpToPage(_:)), keyEquivalent: "")
+            withTitle: page.localizedDisplayName, action: #selector(jumpToPage(_:)), keyEquivalent: "")
           pageItem.target = self
           pageItem.tag = index
           pageItem.state = store.activePageIndex == index ? .on : .off

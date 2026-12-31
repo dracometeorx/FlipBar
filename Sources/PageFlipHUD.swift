@@ -9,12 +9,27 @@ extension HUDTintColor {
 }
 
 private final class HUDDraggableEffectView: NSVisualEffectView {
-  var isDragEnabled = false
+  var isDragEnabled = false {
+    didSet {
+      if !isDragEnabled {
+        cancelDragIfNeeded()
+      }
+    }
+  }
   var onDragBegin: (() -> Void)?
   var onDragDelta: ((NSPoint) -> Void)?
   var onDragEnd: (() -> Void)?
 
   private var startScreenPoint: NSPoint?
+  private var cursorPushed = false
+
+  func cancelDragIfNeeded() {
+    if cursorPushed {
+      NSCursor.pop()
+      cursorPushed = false
+    }
+    startScreenPoint = nil
+  }
 
   override func resetCursorRects() {
     super.resetCursorRects()
@@ -33,7 +48,10 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
       return
     }
     startScreenPoint = NSEvent.mouseLocation
-    NSCursor.closedHand.push()
+    if !cursorPushed {
+      NSCursor.closedHand.push()
+      cursorPushed = true
+    }
     onDragBegin?()
   }
 
@@ -48,12 +66,13 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
 
   override func mouseUp(with event: NSEvent) {
     guard isDragEnabled else {
+      cancelDragIfNeeded()
       super.mouseUp(with: event)
       return
     }
-    if startScreenPoint != nil {
-      NSCursor.pop()
-      startScreenPoint = nil
+    let hadDrag = startScreenPoint != nil
+    cancelDragIfNeeded()
+    if hadDrag {
       onDragEnd?()
     }
   }
@@ -81,10 +100,15 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
   private var activeAppearance = AppearanceConfig()
   private var lastSnapResult: HUDSnapResult?
   private var lastSnapScreen: NSScreen?
+  private var lastSnapScreenIndex: Int?
   private var lastAlignedX = false
   private var lastAlignedY = false
   private var lastDockedEdge: HUDDockEdge = .none
+  private var lastPageIndex = 0
+  private var lastPageCount = 2
+  private var lastPageName = ""
   private var onSavePlacement: ((String, DisplayHUDPlacement) -> Void)?
+  var onExitRepositionMode: (() -> Void)?
 
   init() {
     panel = NSPanel(
@@ -222,17 +246,24 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
     lastDockedEdge = .none
     lastSnapResult = nil
     lastSnapScreen = nil
+    lastSnapScreenIndex = nil
   }
 
   private func handleDragDelta(_ delta: NSPoint) {
     let size = panel.frame.size
     let rawOrigin = NSPoint(x: dragInitialOrigin.x + delta.x, y: dragInitialOrigin.y + delta.y)
-    let midPoint = NSPoint(x: rawOrigin.x + size.width / 2, y: rawOrigin.y + size.height / 2)
+    let rawFrame = NSRect(origin: rawOrigin, size: size)
+    let screens = NSScreen.screens
     guard
-      let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(midPoint) })
-        ?? NSScreen.main
-        ?? NSScreen.screens.first
+      let idx = HUDPlacementMath.selectTargetScreenIndex(
+        pointer: NSEvent.mouseLocation,
+        hudFrame: rawFrame,
+        screenFrames: screens.map(\.frame),
+        lastIndex: lastSnapScreenIndex
+      )
     else { return }
+    let targetScreen = screens[idx]
+    lastSnapScreenIndex = idx
 
     let barH = max(targetScreen.safeAreaInsets.top, NSStatusBar.system.thickness)
     let snap = HUDPlacementMath.evaluateDrag(
@@ -489,6 +520,9 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
 
     let safeCount = max(1, pageCount)
     let safeIndex = min(max(0, pageIndex), safeCount - 1)
+    lastPageIndex = safeIndex
+    lastPageCount = safeCount
+    lastPageName = pageName
     titleField.stringValue = pageName
     applyStyle(
       from: appearance,
@@ -537,16 +571,54 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
     }
   }
 
+  func updateRepositionAppearance(_ appearance: AppearanceConfig) {
+    activeAppearance = appearance
+    guard isRepositioning else { return }
+    applyStyle(
+      from: appearance,
+      safeIndex: lastPageIndex,
+      safeCount: lastPageCount,
+      dotKey: "\(lastPageIndex)/\(lastPageCount)",
+      forceRebuildDots: true
+    )
+    let width = measureWidth(
+      pageName: lastPageName,
+      safeIndex: lastPageIndex,
+      safeCount: lastPageCount,
+      style: appearance.hudIndicatorStyle
+    )
+    let newSize = CGSize(width: width, height: hudHeight)
+    let frame = NSRect(origin: panel.frame.origin, size: newSize)
+    layoutEffectLayers(size: newSize)
+    panel.setFrame(frame, display: true)
+    if let screen = lastSnapScreen ?? panel.screen ?? NSScreen.main,
+      lastDockedEdge != .none,
+      appearance.dockGlowEnabled
+    {
+      dockGlow.show(
+        edge: lastDockedEdge,
+        around: frame,
+        on: screen,
+        color: appearance.dockGlowColor.nsColor(),
+        animated: true
+      )
+    } else if !appearance.dockGlowEnabled {
+      dockGlow.hide(animated: true)
+    }
+  }
+
   func exitRepositionMode() {
     guard isRepositioning else { return }
     isRepositioning = false
     onSavePlacement = nil
+    backdrop.cancelDragIfNeeded()
     backdrop.isDragEnabled = false
     panel.ignoresMouseEvents = true
     gripRingLayer.isHidden = true
     backdrop.window?.invalidateCursorRects(for: backdrop)
     dockGlow.hide(animated: true)
     hideImmediate()
+    onExitRepositionMode?()
   }
 
   func show(
@@ -675,16 +747,21 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
   }
 
   func hideImmediate() {
+    let wasRepositioning = isRepositioning
     dismissWork?.cancel()
     dismissWork = nil
     showGeneration &+= 1
     isRepositioning = false
     onSavePlacement = nil
+    backdrop.cancelDragIfNeeded()
     backdrop.isDragEnabled = false
     panel.ignoresMouseEvents = true
     gripRingLayer.isHidden = true
     dockGlow.hideImmediate()
     panel.alphaValue = 0
     panel.orderOut(nil)
+    if wasRepositioning {
+      onExitRepositionMode?()
+    }
   }
 }
