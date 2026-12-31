@@ -8,7 +8,161 @@ extension HUDTintColor {
   }
 }
 
-private final class HUDDraggableEffectView: NSVisualEffectView {
+private final class HUDPassthroughView: NSView {
+  private let disablesVibrancy: Bool
+
+  init(frame frameRect: NSRect = .zero, disablesVibrancy: Bool = true) {
+    self.disablesVibrancy = disablesVibrancy
+    super.init(frame: frameRect)
+    wantsLayer = true
+  }
+
+  required init?(coder: NSCoder) {
+    nil
+  }
+
+  override var allowsVibrancy: Bool { !disablesVibrancy }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    nil
+  }
+}
+
+private final class HUDGradientOverlayView: NSView {
+  override init(frame frameRect: NSRect = .zero) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+  }
+
+  required init?(coder: NSCoder) {
+    nil
+  }
+
+  override var allowsVibrancy: Bool { false }
+
+  override func makeBackingLayer() -> CALayer {
+    let grad = CAGradientLayer()
+    grad.startPoint = CGPoint(x: 0.5, y: 1.0)
+    grad.endPoint = CGPoint(x: 0.5, y: 0.0)
+    return grad
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    nil
+  }
+
+  func setColors(_ colors: [CGColor]) {
+    guard let grad = layer as? CAGradientLayer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    grad.locations = nil
+    grad.colors = colors
+    CATransaction.commit()
+  }
+}
+
+private final class HUDSpecularRimView: NSView {
+  private let rimGradientLayer = CAGradientLayer()
+  private let rimMaskLayer = CAShapeLayer()
+  private let innerGlowGradientLayer = CAGradientLayer()
+  private let innerGlowMaskLayer = CAShapeLayer()
+
+  override init(frame frameRect: NSRect = .zero) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    layer?.masksToBounds = true
+
+    rimGradientLayer.startPoint = CGPoint(x: 0.0, y: 1.0)
+    rimGradientLayer.endPoint = CGPoint(x: 1.0, y: 0.0)
+    rimGradientLayer.colors = [
+      NSColor.white.withAlphaComponent(0.86).cgColor,
+      NSColor.white.withAlphaComponent(0.22).cgColor,
+      NSColor.white.withAlphaComponent(0.18).cgColor,
+      NSColor.white.withAlphaComponent(0.68).cgColor,
+    ]
+    rimGradientLayer.locations = [0.0, 0.32, 0.68, 1.0]
+
+    rimMaskLayer.fillColor = NSColor.clear.cgColor
+    rimMaskLayer.strokeColor = NSColor.white.cgColor
+    rimMaskLayer.lineWidth = 1.5
+    rimGradientLayer.mask = rimMaskLayer
+
+    innerGlowGradientLayer.startPoint = CGPoint(x: 0.0, y: 1.0)
+    innerGlowGradientLayer.endPoint = CGPoint(x: 1.0, y: 0.0)
+    innerGlowGradientLayer.colors = [
+      NSColor.white.withAlphaComponent(0.24).cgColor,
+      NSColor.white.withAlphaComponent(0.05).cgColor,
+      NSColor.white.withAlphaComponent(0.05).cgColor,
+      NSColor.white.withAlphaComponent(0.18).cgColor,
+    ]
+    innerGlowGradientLayer.locations = [0.0, 0.35, 0.65, 1.0]
+
+    innerGlowMaskLayer.fillColor = NSColor.clear.cgColor
+    innerGlowMaskLayer.strokeColor = NSColor.white.cgColor
+    innerGlowMaskLayer.lineWidth = 2.6
+    innerGlowGradientLayer.mask = innerGlowMaskLayer
+
+    layer?.addSublayer(innerGlowGradientLayer)
+    layer?.addSublayer(rimGradientLayer)
+  }
+
+  required init?(coder: NSCoder) {
+    nil
+  }
+
+  override var allowsVibrancy: Bool { false }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    nil
+  }
+
+  override func layout() {
+    super.layout()
+    let height = max(2, bounds.height)
+    let radius = height / 2
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+
+    layer?.cornerRadius = radius
+
+    rimGradientLayer.frame = bounds
+    rimMaskLayer.frame = bounds
+    let rimRect = bounds.insetBy(dx: 0.75, dy: 0.75)
+    let rimCorner = max(1, (rimRect.height) / 2)
+    rimMaskLayer.path = CGPath(
+      roundedRect: rimRect,
+      cornerWidth: rimCorner,
+      cornerHeight: rimCorner,
+      transform: nil
+    )
+
+    innerGlowGradientLayer.frame = bounds
+    innerGlowMaskLayer.frame = bounds
+    let glowRect = bounds.insetBy(dx: 2.0, dy: 2.0)
+    let glowCorner = max(1, (glowRect.height) / 2)
+    innerGlowMaskLayer.path = CGPath(
+      roundedRect: glowRect,
+      cornerWidth: glowCorner,
+      cornerHeight: glowCorner,
+      transform: nil
+    )
+
+    CATransaction.commit()
+  }
+}
+
+final class HUDCapsuleSurfaceView: NSView {
+  static let defaultHeight: CGFloat = 30
+  private static let horizontalPadding: CGFloat = 13
+  private static let dotHeight: CGFloat = 5
+  private static let dotInactiveWidth: CGFloat = 5
+  private static let dotActiveWidth: CGFloat = 12
+  private static let dotSpacing: CGFloat = 4
+  private static let rowSpacing: CGFloat = 7
+  private static let numericFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
+  private static let titleFont = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+
   var isDragEnabled = false {
     didSet {
       if !isDragEnabled {
@@ -20,8 +174,483 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
   var onDragDelta: ((NSPoint) -> Void)?
   var onDragEnd: (() -> Void)?
 
+  private let glassView = NSGlassEffectView()
+  private let glassContentContainer = HUDPassthroughView(disablesVibrancy: false)
+  private let glassWashView = HUDPassthroughView(disablesVibrancy: true)
+  private let glassSheenView = HUDGradientOverlayView()
+  private let glassRimView = HUDPassthroughView(disablesVibrancy: true)
+  private let glassSpecularRimView = HUDSpecularRimView()
+
+  private let materialView = NSVisualEffectView()
+  private let materialTintView = HUDPassthroughView(disablesVibrancy: true)
+  private let materialSheenView = HUDGradientOverlayView()
+  private let materialBorderView = HUDPassthroughView(disablesVibrancy: true)
+
+  private let contentContainer = HUDPassthroughView(disablesVibrancy: false)
+  private let contentRow = NSStackView()
+  private let dotsStack = NSStackView()
+  private let numericBadge = NSTextField(labelWithString: "")
+  private let numericPill = HUDPassthroughView(disablesVibrancy: true)
+  private let titleField = NSTextField(labelWithString: "")
+
+  private let gripOverlayView = HUDPassthroughView(disablesVibrancy: true)
+  private let gripRingLayer = CAShapeLayer()
+
+  private var contentPinConstraints: [NSLayoutConstraint] = []
+  private weak var currentContentHost: NSView?
+  private var lastMaskHeight: CGFloat = 0
+  private var lastDotKey = ""
   private var startScreenPoint: NSPoint?
   private var cursorPushed = false
+
+  init(frame frameRect: NSRect, withinWindowBlending: Bool) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    layer?.backgroundColor = NSColor.clear.cgColor
+
+    // Native macOS 27 Liquid Glass surface (.liquidGlass & .tinted)
+    glassView.translatesAutoresizingMaskIntoConstraints = false
+    glassView.effectIsInteractive = true
+    glassView.isHidden = true
+
+    glassContentContainer.layer?.masksToBounds = true
+    glassWashView.translatesAutoresizingMaskIntoConstraints = false
+    glassSheenView.translatesAutoresizingMaskIntoConstraints = false
+    glassRimView.translatesAutoresizingMaskIntoConstraints = false
+    glassRimView.layer?.masksToBounds = true
+    glassSpecularRimView.translatesAutoresizingMaskIntoConstraints = false
+    glassSpecularRimView.isHidden = true
+
+    glassContentContainer.addSubview(glassWashView)
+    glassContentContainer.addSubview(glassSheenView)
+    glassContentContainer.addSubview(glassRimView)
+    glassContentContainer.addSubview(glassSpecularRimView)
+    NSLayoutConstraint.activate(
+      Self.pinConstraints(glassWashView, to: glassContentContainer)
+        + Self.pinConstraints(glassSheenView, to: glassContentContainer)
+        + Self.pinConstraints(glassRimView, to: glassContentContainer)
+        + Self.pinConstraints(glassSpecularRimView, to: glassContentContainer)
+    )
+    glassView.contentView = glassContentContainer
+
+    // AppKit visual effect material surface (.system, .frost, .graphite)
+    materialView.translatesAutoresizingMaskIntoConstraints = false
+    materialView.blendingMode = withinWindowBlending ? .withinWindow : .behindWindow
+    materialView.state = .active
+    materialView.material = .hudWindow
+    materialView.wantsLayer = true
+    materialView.layer?.masksToBounds = true
+
+    materialTintView.translatesAutoresizingMaskIntoConstraints = false
+    materialSheenView.translatesAutoresizingMaskIntoConstraints = false
+    materialBorderView.translatesAutoresizingMaskIntoConstraints = false
+    materialBorderView.layer?.masksToBounds = true
+
+    materialView.addSubview(materialTintView)
+    materialView.addSubview(materialSheenView)
+    materialView.addSubview(materialBorderView)
+    NSLayoutConstraint.activate(
+      Self.pinConstraints(materialTintView, to: materialView)
+        + Self.pinConstraints(materialSheenView, to: materialView)
+        + Self.pinConstraints(materialBorderView, to: materialView)
+    )
+
+    // Shared content row (reparented into active host so it always composites cleanly on top)
+    dotsStack.orientation = .horizontal
+    dotsStack.alignment = .centerY
+    dotsStack.spacing = Self.dotSpacing
+    dotsStack.translatesAutoresizingMaskIntoConstraints = false
+
+    numericPill.layer?.cornerRadius = 8.5
+    numericPill.translatesAutoresizingMaskIntoConstraints = false
+
+    numericBadge.font = Self.numericFont
+    numericBadge.alignment = .center
+    numericBadge.translatesAutoresizingMaskIntoConstraints = false
+    numericPill.addSubview(numericBadge)
+    NSLayoutConstraint.activate([
+      numericBadge.leadingAnchor.constraint(equalTo: numericPill.leadingAnchor, constant: 6),
+      numericBadge.trailingAnchor.constraint(equalTo: numericPill.trailingAnchor, constant: -6),
+      numericBadge.centerYAnchor.constraint(equalTo: numericPill.centerYAnchor),
+      numericPill.heightAnchor.constraint(equalToConstant: 17),
+    ])
+
+    titleField.font = Self.titleFont
+    titleField.textColor = .labelColor
+    titleField.lineBreakMode = .byTruncatingTail
+    titleField.maximumNumberOfLines = 1
+    titleField.translatesAutoresizingMaskIntoConstraints = false
+
+    contentRow.orientation = .horizontal
+    contentRow.alignment = .centerY
+    contentRow.spacing = Self.rowSpacing
+    contentRow.translatesAutoresizingMaskIntoConstraints = false
+    contentRow.addArrangedSubview(dotsStack)
+    contentRow.addArrangedSubview(numericPill)
+    contentRow.addArrangedSubview(titleField)
+
+    contentContainer.translatesAutoresizingMaskIntoConstraints = false
+    contentContainer.addSubview(contentRow)
+    NSLayoutConstraint.activate([
+      contentRow.leadingAnchor.constraint(
+        equalTo: contentContainer.leadingAnchor, constant: Self.horizontalPadding),
+      contentRow.trailingAnchor.constraint(
+        equalTo: contentContainer.trailingAnchor, constant: -Self.horizontalPadding),
+      contentRow.centerYAnchor.constraint(equalTo: contentContainer.centerYAnchor),
+    ])
+
+    // Reposition drag ring overlay
+    gripRingLayer.fillColor = NSColor.clear.cgColor
+    gripRingLayer.strokeColor = NSColor.controlAccentColor.cgColor
+    gripRingLayer.lineWidth = 2.0
+    gripRingLayer.lineDashPattern = [4, 3]
+    gripRingLayer.isHidden = true
+    gripOverlayView.translatesAutoresizingMaskIntoConstraints = false
+    gripOverlayView.layer?.addSublayer(gripRingLayer)
+
+    addSubview(materialView)
+    addSubview(glassView)
+    addSubview(gripOverlayView)
+    NSLayoutConstraint.activate(
+      Self.pinConstraints(materialView, to: self)
+        + Self.pinConstraints(glassView, to: self)
+        + Self.pinConstraints(gripOverlayView, to: self)
+    )
+
+    mountContent(in: materialView)
+    updateGeometry()
+  }
+
+  required init?(coder: NSCoder) {
+    nil
+  }
+
+  private static func pinConstraints(_ child: NSView, to parent: NSView) -> [NSLayoutConstraint] {
+    [
+      child.leadingAnchor.constraint(equalTo: parent.leadingAnchor),
+      child.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
+      child.topAnchor.constraint(equalTo: parent.topAnchor),
+      child.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
+    ]
+  }
+
+  private static func capsuleMaskImage(height: CGFloat) -> NSImage {
+    let safeHeight = max(2, height)
+    let radius = safeHeight / 2
+    let size = NSSize(width: safeHeight + 2, height: safeHeight)
+    let image = NSImage(size: size, flipped: false) { rect in
+      NSColor.black.setFill()
+      NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+      return true
+    }
+    image.capInsets = NSEdgeInsets(top: 0, left: radius, bottom: 0, right: radius)
+    image.resizingMode = .stretch
+    return image
+  }
+
+  private static func makeTextShadow(alpha: CGFloat, blurRadius: CGFloat = 2.0) -> NSShadow {
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor.black.withAlphaComponent(alpha)
+    shadow.shadowBlurRadius = blurRadius
+    shadow.shadowOffset = NSSize(width: 0, height: -0.5)
+    return shadow
+  }
+
+  static func measureWidth(
+    pageName: String,
+    pageIndex: Int,
+    pageCount: Int,
+    style: HUDIndicatorStyle
+  ) -> CGFloat {
+    let safeCount = max(1, pageCount)
+    let safeIndex = min(max(0, pageIndex), safeCount - 1)
+    let horizontalPad = horizontalPadding * 2
+    let dotsWidth =
+      CGFloat(max(0, safeCount - 1)) * dotInactiveWidth + dotActiveWidth
+      + CGFloat(max(0, safeCount - 1)) * dotSpacing
+    let textWidth = ceil(
+      (pageName as NSString).size(withAttributes: [.font: titleFont]).width
+    )
+    let badgeText = "\(safeIndex + 1)/\(safeCount)"
+    let badgeWidth =
+      ceil((badgeText as NSString).size(withAttributes: [.font: numericFont]).width) + 12
+    switch style {
+    case .dotsAndTitle:
+      return min(max(horizontalPad + dotsWidth + rowSpacing + textWidth + 2, 98), 224)
+    case .numericAndTitle:
+      return min(max(horizontalPad + badgeWidth + rowSpacing + textWidth + 2, 98), 224)
+    case .dotsOnly:
+      return min(max(horizontalPad + dotsWidth + 2, 54), 184)
+    }
+  }
+
+  private func mountContent(in host: NSView) {
+    guard currentContentHost !== host else { return }
+    NSLayoutConstraint.deactivate(contentPinConstraints)
+    contentContainer.removeFromSuperview()
+    host.addSubview(contentContainer, positioned: .above, relativeTo: nil)
+    contentPinConstraints = Self.pinConstraints(contentContainer, to: host)
+    NSLayoutConstraint.activate(contentPinConstraints)
+    currentContentHost = host
+  }
+
+  func setGripRingVisible(_ visible: Bool) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    gripRingLayer.isHidden = !visible
+    CATransaction.commit()
+  }
+
+  override func layout() {
+    super.layout()
+    updateGeometry()
+  }
+
+  private func updateGeometry() {
+    let height = max(2, bounds.height)
+    let radius = height / 2
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+
+    glassView.cornerRadius = radius
+    glassContentContainer.layer?.cornerRadius = radius
+    glassWashView.layer?.cornerRadius = radius
+    glassSheenView.layer?.cornerRadius = radius
+    glassRimView.layer?.cornerRadius = radius
+
+    materialView.layer?.cornerRadius = radius
+    materialTintView.layer?.cornerRadius = radius
+    materialSheenView.layer?.cornerRadius = radius
+    materialBorderView.layer?.cornerRadius = radius
+
+    if abs(height - lastMaskHeight) > 0.25 {
+      lastMaskHeight = height
+      materialView.maskImage = Self.capsuleMaskImage(height: height)
+    }
+
+    gripRingLayer.frame = bounds
+    gripRingLayer.path = CGPath(
+      roundedRect: bounds.insetBy(dx: 1, dy: 1),
+      cornerWidth: max(1, radius - 1),
+      cornerHeight: max(1, radius - 1),
+      transform: nil
+    )
+
+    CATransaction.commit()
+  }
+
+  func applyStyle(
+    appearance: AppearanceConfig,
+    pageIndex: Int,
+    pageCount: Int,
+    pageName: String,
+    forceRebuildDots: Bool
+  ) {
+    let safeCount = max(1, pageCount)
+    let safeIndex = min(max(0, pageIndex), safeCount - 1)
+    let dotKey = "\(safeIndex)/\(safeCount)"
+    let tint = HUDStyleMath.clampedTint(appearance.hudTintIntensity)
+    let resolvedTint = appearance.hudTintColor.nsColor()
+
+    titleField.stringValue = pageName
+    numericBadge.stringValue = "\(safeIndex + 1)/\(safeCount)"
+
+    let useGlassHost: Bool
+    let textColor: NSColor
+    let textShadow: NSShadow?
+    let activeDotColor: NSColor
+    let inactiveDotColor: NSColor
+    let pillBg: NSColor
+    let pillFg: NSColor
+    let isDarkKey: Bool
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+
+    switch appearance.hudTheme {
+    case .system:
+      useGlassHost = true
+      isDarkKey = tint > 0.60
+      glassView.appearance = nil
+      glassView.style = .regular
+      glassView.tintColor =
+        tint > 0.02 ? resolvedTint.withAlphaComponent(tint * 0.25) : nil
+      glassWashView.layer?.backgroundColor = NSColor.clear.cgColor
+      glassSheenView.setColors([NSColor.clear.cgColor, NSColor.clear.cgColor])
+      glassRimView.layer?.borderWidth = 0
+      glassSpecularRimView.isHidden = true
+
+      if isDarkKey {
+        textColor = .white
+        textShadow = Self.makeTextShadow(alpha: 0.24)
+        activeDotColor = .white
+        inactiveDotColor = NSColor.white.withAlphaComponent(0.45)
+        pillBg = NSColor.white.withAlphaComponent(0.18)
+      } else {
+        textColor = .labelColor
+        textShadow = nil
+        activeDotColor = resolvedTint
+        inactiveDotColor = NSColor.secondaryLabelColor.withAlphaComponent(0.45)
+        pillBg = NSColor.labelColor.withAlphaComponent(0.14)
+      }
+      pillFg = textColor
+
+    case .liquidGlass:
+      useGlassHost = true
+      isDarkKey = true
+      glassView.appearance = NSAppearance(named: .darkAqua)
+      glassView.style = .clear
+      glassView.tintColor =
+        tint > 0.05 ? resolvedTint.withAlphaComponent(tint * 0.26) : nil
+      glassWashView.layer?.backgroundColor =
+        NSColor(srgbRed: 0.10, green: 0.11, blue: 0.16, alpha: 0.16).cgColor
+      glassSheenView.setColors([
+        NSColor.white.withAlphaComponent(0.18).cgColor,
+        NSColor.white.withAlphaComponent(0.02).cgColor,
+        NSColor.white.withAlphaComponent(0.09).cgColor,
+      ])
+      glassRimView.layer?.borderWidth = 0
+      glassSpecularRimView.isHidden = false
+
+      textColor = .white
+      textShadow = Self.makeTextShadow(alpha: 0.42, blurRadius: 2.5)
+      activeDotColor = resolvedTint
+      inactiveDotColor = NSColor.white.withAlphaComponent(0.50)
+      pillBg = NSColor.white.withAlphaComponent(0.20)
+      pillFg = .white
+
+    case .frost:
+      useGlassHost = false
+      isDarkKey = false
+      materialView.appearance = NSAppearance(named: .aqua)
+      materialView.material = .popover
+      let frostBase = NSColor(srgbRed: 0.96, green: 0.985, blue: 1.0, alpha: 0.30)
+      let frostTarget = resolvedTint.withAlphaComponent(0.45)
+      let frostFill =
+        frostBase.blended(withFraction: tint * 0.30, of: frostTarget) ?? frostBase
+      materialTintView.layer?.backgroundColor = frostFill.cgColor
+      materialSheenView.setColors([
+        NSColor.white.withAlphaComponent(0.38).cgColor,
+        NSColor.white.withAlphaComponent(0.05).cgColor,
+      ])
+      materialBorderView.layer?.borderColor =
+        NSColor.white.withAlphaComponent(0.82).cgColor
+      materialBorderView.layer?.borderWidth = 1.15
+
+      textColor = NSColor(srgbRed: 0.08, green: 0.10, blue: 0.15, alpha: 0.92)
+      textShadow = nil
+      activeDotColor = resolvedTint
+      inactiveDotColor = NSColor(white: 0.15, alpha: 0.28)
+      pillBg = NSColor(white: 0.0, alpha: 0.09)
+      pillFg = textColor
+
+    case .graphite:
+      useGlassHost = false
+      isDarkKey = true
+      materialView.appearance = NSAppearance(named: .darkAqua)
+      materialView.material = .hudWindow
+      let graphiteBase = NSColor(
+        srgbRed: 0.07, green: 0.08, blue: 0.10, alpha: 0.36 + tint * 0.26)
+      let graphiteFill: NSColor
+      if appearance.hudTintColor != .accent {
+        graphiteFill =
+          graphiteBase.blended(
+            withFraction: tint * 0.18, of: resolvedTint.withAlphaComponent(0.55))
+          ?? graphiteBase
+      } else {
+        graphiteFill = graphiteBase
+      }
+      materialTintView.layer?.backgroundColor = graphiteFill.cgColor
+      materialSheenView.setColors([
+        NSColor.white.withAlphaComponent(0.18).cgColor,
+        NSColor.clear.cgColor,
+      ])
+      materialBorderView.layer?.borderColor =
+        NSColor.white.withAlphaComponent(0.28).cgColor
+      materialBorderView.layer?.borderWidth = 0.95
+
+      textColor = .white
+      textShadow = Self.makeTextShadow(alpha: 0.25)
+      activeDotColor = appearance.hudTintColor == .accent ? .white : resolvedTint
+      inactiveDotColor = NSColor.white.withAlphaComponent(0.38)
+      pillBg = NSColor.white.withAlphaComponent(0.16)
+      pillFg = .white
+
+    case .tinted:
+      useGlassHost = true
+      isDarkKey = true
+      glassView.appearance = NSAppearance(named: .aqua)
+      glassView.style = .clear
+      glassView.tintColor = resolvedTint.withAlphaComponent(0.65 + tint * 0.35)
+      glassWashView.layer?.backgroundColor =
+        resolvedTint.withAlphaComponent(0.58 + tint * 0.38).cgColor
+      glassSheenView.setColors([
+        NSColor.white.withAlphaComponent(0.28).cgColor,
+        NSColor.clear.cgColor,
+      ])
+      glassRimView.layer?.borderWidth = 0
+      glassSpecularRimView.isHidden = true
+
+      textColor = .white
+      textShadow = Self.makeTextShadow(alpha: 0.28)
+      activeDotColor = .white
+      inactiveDotColor = NSColor.white.withAlphaComponent(0.52)
+      pillBg = NSColor.white.withAlphaComponent(0.24)
+      pillFg = .white
+    }
+
+    glassView.isHidden = !useGlassHost
+    materialView.isHidden = useGlassHost
+    gripRingLayer.strokeColor = activeDotColor.cgColor
+    numericPill.layer?.backgroundColor = pillBg.cgColor
+    CATransaction.commit()
+
+    mountContent(in: useGlassHost ? glassContentContainer : materialView)
+
+    titleField.textColor = textColor
+    titleField.shadow = textShadow
+    numericBadge.textColor = pillFg
+    numericBadge.shadow = textShadow
+
+    let showDots = appearance.hudIndicatorStyle != .numericAndTitle
+    let showNumeric = appearance.hudIndicatorStyle == .numericAndTitle
+    let showTitle = appearance.hudIndicatorStyle != .dotsOnly
+
+    dotsStack.isHidden = !showDots
+    numericPill.isHidden = !showNumeric
+    titleField.isHidden = !showTitle
+
+    let styleKey =
+      "\(dotKey)|\(appearance.hudTheme.rawValue)|\(appearance.hudTintColor.rawValue)|\(String(format: "%.2f", tint))|\(isDarkKey)"
+    if forceRebuildDots || styleKey != lastDotKey {
+      lastDotKey = styleKey
+      for view in dotsStack.arrangedSubviews {
+        dotsStack.removeArrangedSubview(view)
+        view.removeFromSuperview()
+      }
+      for i in 0..<safeCount {
+        let dot = HUDPassthroughView(disablesVibrancy: true)
+        let isActive = (i == safeIndex)
+        dot.layer?.cornerRadius = Self.dotHeight / 2
+        dot.layer?.backgroundColor =
+          isActive ? activeDotColor.cgColor : inactiveDotColor.cgColor
+        if appearance.hudTheme == .liquidGlass {
+          dot.layer?.shadowColor = NSColor.black.cgColor
+          dot.layer?.shadowOpacity = 0.28
+          dot.layer?.shadowRadius = 2.0
+          dot.layer?.shadowOffset = CGSize(width: 0, height: -0.5)
+        }
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+          dot.widthAnchor.constraint(
+            equalToConstant: isActive ? Self.dotActiveWidth : Self.dotInactiveWidth),
+          dot.heightAnchor.constraint(equalToConstant: Self.dotHeight),
+        ])
+        dotsStack.addArrangedSubview(dot)
+      }
+    }
+  }
 
   func cancelDragIfNeeded() {
     if cursorPushed {
@@ -29,6 +658,13 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
       cursorPushed = false
     }
     startScreenPoint = nil
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow == nil {
+      cancelDragIfNeeded()
+    }
+    super.viewWillMove(toWindow: newWindow)
   }
 
   override func resetCursorRects() {
@@ -80,20 +716,11 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
 
 @MainActor final class PageFlipHUD {
   private let panel: NSPanel
-  private let backdrop: HUDDraggableEffectView
-  private let tintLayer = CALayer()
-  private let highlightLayer = CAGradientLayer()
-  private let gripRingLayer = CAShapeLayer()
-  private let contentRow = NSStackView()
-  private let dotsStack = NSStackView()
-  private let numericBadge = NSTextField(labelWithString: "")
-  private let numericPill = NSView()
-  private let titleField = NSTextField(labelWithString: "")
+  private let surface: HUDCapsuleSurfaceView
   private let dockGlow = DockGlowOverlay()
   private var dismissWork: DispatchWorkItem?
-  private var lastDotKey = ""
   private var showGeneration: UInt64 = 0
-  private let hudHeight: CGFloat = 26
+  private let hudHeight: CGFloat = HUDCapsuleSurfaceView.defaultHeight
 
   private var isRepositioning = false
   private var dragInitialOrigin: NSPoint = .zero
@@ -125,118 +752,21 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
     panel.alphaValue = 0
 
-    backdrop = HUDDraggableEffectView(frame: NSRect(x: 0, y: 0, width: 120, height: hudHeight))
-    backdrop.material = .hudWindow
-    backdrop.blendingMode = .behindWindow
-    backdrop.state = .active
-    backdrop.maskImage = Self.capsuleMaskImage(height: hudHeight)
-    backdrop.wantsLayer = true
-    backdrop.layer?.cornerRadius = hudHeight / 2
-    backdrop.layer?.masksToBounds = true
-    backdrop.layer?.borderWidth = 0.75
-    backdrop.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.14).cgColor
+    surface = HUDCapsuleSurfaceView(
+      frame: NSRect(x: 0, y: 0, width: 120, height: hudHeight),
+      withinWindowBlending: false
+    )
+    panel.contentView = surface
 
-    tintLayer.cornerRadius = hudHeight / 2
-    tintLayer.masksToBounds = true
-    tintLayer.zPosition = -2
-    backdrop.layer?.addSublayer(tintLayer)
-
-    highlightLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
-    highlightLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
-    highlightLayer.cornerRadius = hudHeight / 2
-    highlightLayer.masksToBounds = true
-    highlightLayer.zPosition = -1
-    backdrop.layer?.addSublayer(highlightLayer)
-
-    gripRingLayer.fillColor = NSColor.clear.cgColor
-    gripRingLayer.strokeColor = NSColor.controlAccentColor.cgColor
-    gripRingLayer.lineWidth = 2.0
-    gripRingLayer.lineDashPattern = [4, 3]
-    gripRingLayer.isHidden = true
-    gripRingLayer.zPosition = 5
-    backdrop.layer?.addSublayer(gripRingLayer)
-
-    dotsStack.orientation = .horizontal
-    dotsStack.alignment = .centerY
-    dotsStack.spacing = 4
-    dotsStack.translatesAutoresizingMaskIntoConstraints = false
-
-    numericPill.wantsLayer = true
-    numericPill.layer?.cornerRadius = 8
-    numericPill.translatesAutoresizingMaskIntoConstraints = false
-
-    numericBadge.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
-    numericBadge.alignment = .center
-    numericBadge.translatesAutoresizingMaskIntoConstraints = false
-    numericPill.addSubview(numericBadge)
-    NSLayoutConstraint.activate([
-      numericBadge.leadingAnchor.constraint(equalTo: numericPill.leadingAnchor, constant: 6),
-      numericBadge.trailingAnchor.constraint(equalTo: numericPill.trailingAnchor, constant: -6),
-      numericBadge.centerYAnchor.constraint(equalTo: numericPill.centerYAnchor),
-      numericPill.heightAnchor.constraint(equalToConstant: 16),
-    ])
-
-    titleField.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
-    titleField.textColor = .labelColor
-    titleField.lineBreakMode = .byTruncatingTail
-    titleField.maximumNumberOfLines = 1
-    titleField.translatesAutoresizingMaskIntoConstraints = false
-
-    contentRow.orientation = .horizontal
-    contentRow.alignment = .centerY
-    contentRow.spacing = 7
-    contentRow.translatesAutoresizingMaskIntoConstraints = false
-    contentRow.addArrangedSubview(dotsStack)
-    contentRow.addArrangedSubview(numericPill)
-    contentRow.addArrangedSubview(titleField)
-
-    backdrop.addSubview(contentRow)
-    panel.contentView = backdrop
-
-    NSLayoutConstraint.activate([
-      contentRow.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor, constant: 12),
-      contentRow.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor, constant: -12),
-      contentRow.centerYAnchor.constraint(equalTo: backdrop.centerYAnchor),
-    ])
-
-    backdrop.onDragBegin = { [weak self] in
+    surface.onDragBegin = { [weak self] in
       self?.handleDragBegin()
     }
-    backdrop.onDragDelta = { [weak self] delta in
+    surface.onDragDelta = { [weak self] delta in
       self?.handleDragDelta(delta)
     }
-    backdrop.onDragEnd = { [weak self] in
+    surface.onDragEnd = { [weak self] in
       self?.handleDragEnd()
     }
-  }
-
-  private static func capsuleMaskImage(height: CGFloat) -> NSImage {
-    let radius = height / 2
-    let size = NSSize(width: height + 2, height: height)
-    let image = NSImage(size: size, flipped: false) { rect in
-      NSColor.black.setFill()
-      NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-      return true
-    }
-    image.capInsets = NSEdgeInsets(top: 0, left: radius, bottom: 0, right: radius)
-    image.resizingMode = .stretch
-    return image
-  }
-
-  private func layoutEffectLayers(size: NSSize) {
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    let bounds = CGRect(origin: .zero, size: size)
-    tintLayer.frame = bounds
-    highlightLayer.frame = bounds
-    gripRingLayer.frame = bounds
-    gripRingLayer.path = CGPath(
-      roundedRect: bounds.insetBy(dx: 1, dy: 1),
-      cornerWidth: (size.height - 2) / 2,
-      cornerHeight: (size.height - 2) / 2,
-      transform: nil
-    )
-    CATransaction.commit()
   }
 
   private func handleDragBegin() {
@@ -318,183 +848,12 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
     }
   }
 
-  private func applyStyle(
-    from appearance: AppearanceConfig,
-    safeIndex: Int,
-    safeCount: Int,
-    dotKey: String,
-    forceRebuildDots: Bool
-  ) {
-    let tint = HUDStyleMath.clampedTint(appearance.hudTintIntensity)
-    let resolvedTint = appearance.hudTintColor.nsColor()
-
-    let isDarkTheme: Bool
-    let borderColor: NSColor
-    let borderWidth: CGFloat
-    let tintFill: NSColor
-    let highlightColors: [CGColor]
-    let textColor: NSColor
-    let activeDotColor: NSColor
-    let inactiveDotColor: NSColor
-    let pillBg: NSColor
-    let pillFg: NSColor
-
-    switch appearance.hudTheme {
-    case .system:
-      backdrop.appearance = nil
-      backdrop.material = .hudWindow
-      isDarkTheme = false
-      tintFill = resolvedTint.withAlphaComponent(tint * 0.35)
-      highlightColors = [NSColor.clear.cgColor, NSColor.clear.cgColor]
-      borderColor = NSColor.labelColor.withAlphaComponent(0.14)
-      borderWidth = 0.75
-      textColor = .labelColor
-      activeDotColor = resolvedTint
-      inactiveDotColor = NSColor.secondaryLabelColor.withAlphaComponent(0.42)
-      pillBg = NSColor.labelColor.withAlphaComponent(0.10)
-      pillFg = .labelColor
-
-    case .liquidGlass:
-      backdrop.appearance = nil
-      backdrop.material = .fullScreenUI
-      isDarkTheme = false
-      tintFill = resolvedTint.withAlphaComponent(tint * 0.45)
-      highlightColors = [
-        NSColor.white.withAlphaComponent(0.34).cgColor,
-        NSColor.white.withAlphaComponent(0.03).cgColor,
-      ]
-      borderColor = NSColor.white.withAlphaComponent(0.32)
-      borderWidth = 1.0
-      textColor = tint > 0.55 ? .white : .labelColor
-      activeDotColor = tint > 0.55 ? .white : resolvedTint
-      inactiveDotColor = (tint > 0.55 ? NSColor.white : NSColor.secondaryLabelColor)
-        .withAlphaComponent(0.44)
-      pillBg = (tint > 0.55 ? NSColor.white : NSColor.labelColor).withAlphaComponent(0.16)
-      pillFg = textColor
-
-    case .frost:
-      backdrop.appearance = nil
-      backdrop.material = .popover
-      isDarkTheme = false
-      tintFill =
-        NSColor.white.withAlphaComponent(0.22).blended(
-          withFraction: tint * 0.45, of: resolvedTint)
-        ?? resolvedTint.withAlphaComponent(tint * 0.22)
-      highlightColors = [
-        NSColor.white.withAlphaComponent(0.24).cgColor,
-        NSColor.white.withAlphaComponent(0.06).cgColor,
-      ]
-      borderColor = NSColor.white.withAlphaComponent(0.28)
-      borderWidth = 0.85
-      textColor = .labelColor
-      activeDotColor = resolvedTint
-      inactiveDotColor = NSColor.secondaryLabelColor.withAlphaComponent(0.38)
-      pillBg = NSColor.labelColor.withAlphaComponent(0.09)
-      pillFg = .labelColor
-
-    case .graphite:
-      backdrop.appearance = NSAppearance(named: .darkAqua)
-      backdrop.material = .hudWindow
-      isDarkTheme = true
-      tintFill = NSColor(white: 0.10, alpha: 0.55 + tint * 0.30)
-      highlightColors = [
-        NSColor.white.withAlphaComponent(0.12).cgColor,
-        NSColor.clear.cgColor,
-      ]
-      borderColor = NSColor.white.withAlphaComponent(0.18)
-      borderWidth = 0.85
-      textColor = .white
-      activeDotColor = appearance.hudTintColor == .accent ? NSColor.white : resolvedTint
-      inactiveDotColor = NSColor.white.withAlphaComponent(0.36)
-      pillBg = NSColor.white.withAlphaComponent(0.16)
-      pillFg = .white
-
-    case .tinted:
-      backdrop.appearance = NSAppearance(named: .darkAqua)
-      backdrop.material = .hudWindow
-      isDarkTheme = true
-      tintFill = resolvedTint.withAlphaComponent(0.45 + tint * 0.45)
-      highlightColors = [
-        NSColor.white.withAlphaComponent(0.22).cgColor,
-        NSColor.black.withAlphaComponent(0.08).cgColor,
-      ]
-      borderColor = NSColor.white.withAlphaComponent(0.28)
-      borderWidth = 0.9
-      textColor = .white
-      activeDotColor = .white
-      inactiveDotColor = NSColor.white.withAlphaComponent(0.42)
-      pillBg = NSColor.white.withAlphaComponent(0.22)
-      pillFg = .white
+  private func syncPanelShadow(for theme: HUDTheme) {
+    let shouldHaveShadow = (theme != .liquidGlass)
+    if panel.hasShadow != shouldHaveShadow {
+      panel.hasShadow = shouldHaveShadow
     }
-
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    tintLayer.backgroundColor = tintFill.cgColor
-    highlightLayer.colors = highlightColors
-    backdrop.layer?.borderColor = borderColor.cgColor
-    backdrop.layer?.borderWidth = borderWidth
-    gripRingLayer.strokeColor = activeDotColor.cgColor
-    CATransaction.commit()
-
-    titleField.textColor = textColor
-    numericBadge.textColor = pillFg
-    numericBadge.stringValue = "\(safeIndex + 1)/\(safeCount)"
-    numericPill.layer?.backgroundColor = pillBg.cgColor
-
-    let showDots = appearance.hudIndicatorStyle != .numericAndTitle
-    let showNumeric = appearance.hudIndicatorStyle == .numericAndTitle
-    let showTitle = appearance.hudIndicatorStyle != .dotsOnly
-
-    dotsStack.isHidden = !showDots
-    numericPill.isHidden = !showNumeric
-    titleField.isHidden = !showTitle
-
-    let styleKey =
-      "\(dotKey)|\(appearance.hudTheme.rawValue)|\(appearance.hudTintColor.rawValue)|\(String(format: "%.2f", tint))|\(isDarkTheme)"
-    if forceRebuildDots || styleKey != lastDotKey {
-      lastDotKey = styleKey
-      for view in dotsStack.arrangedSubviews {
-        dotsStack.removeArrangedSubview(view)
-        view.removeFromSuperview()
-      }
-      for i in 0..<safeCount {
-        let dot = NSView()
-        dot.wantsLayer = true
-        let isActive = (i == safeIndex)
-        dot.layer?.cornerRadius = 2.5
-        dot.layer?.backgroundColor = isActive ? activeDotColor.cgColor : inactiveDotColor.cgColor
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-          dot.widthAnchor.constraint(equalToConstant: isActive ? 12 : 5),
-          dot.heightAnchor.constraint(equalToConstant: 5),
-        ])
-        dotsStack.addArrangedSubview(dot)
-      }
-    }
-  }
-
-  private func measureWidth(
-    pageName: String,
-    safeIndex: Int,
-    safeCount: Int,
-    style: HUDIndicatorStyle
-  ) -> CGFloat {
-    let horizontalPad: CGFloat = 24
-    let dotsWidth = CGFloat(max(0, safeCount - 1)) * 5 + 12 + CGFloat(max(0, safeCount - 1)) * 4
-    let textWidth = ceil(
-      (pageName as NSString).size(withAttributes: [.font: titleField.font!]).width
-    )
-    let badgeText = "\(safeIndex + 1)/\(safeCount)"
-    let badgeWidth =
-      ceil((badgeText as NSString).size(withAttributes: [.font: numericBadge.font!]).width) + 12
-    switch style {
-    case .dotsAndTitle:
-      return min(max(horizontalPad + dotsWidth + 7 + textWidth + 2, 96), 220)
-    case .numericAndTitle:
-      return min(max(horizontalPad + badgeWidth + 7 + textWidth + 2, 96), 220)
-    case .dotsOnly:
-      return min(max(horizontalPad + dotsWidth + 2, 52), 180)
-    }
+    panel.invalidateShadow()
   }
 
   func enterRepositionMode(
@@ -512,30 +871,28 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
     isRepositioning = true
     activeAppearance = appearance
     self.onSavePlacement = onSavePlacement
-    backdrop.isDragEnabled = true
+    surface.isDragEnabled = true
     panel.ignoresMouseEvents = false
-    gripRingLayer.isHidden = false
-    panel.windowController?.window?.invalidateCursorRects(for: backdrop)
-    backdrop.window?.invalidateCursorRects(for: backdrop)
+    surface.setGripRingVisible(true)
+    panel.invalidateCursorRects(for: surface)
 
     let safeCount = max(1, pageCount)
     let safeIndex = min(max(0, pageIndex), safeCount - 1)
     lastPageIndex = safeIndex
     lastPageCount = safeCount
     lastPageName = pageName
-    titleField.stringValue = pageName
-    applyStyle(
-      from: appearance,
-      safeIndex: safeIndex,
-      safeCount: safeCount,
-      dotKey: "\(safeIndex)/\(safeCount)",
+    surface.applyStyle(
+      appearance: appearance,
+      pageIndex: safeIndex,
+      pageCount: safeCount,
+      pageName: pageName,
       forceRebuildDots: false
     )
 
-    let hudWidth = measureWidth(
+    let hudWidth = HUDCapsuleSurfaceView.measureWidth(
       pageName: pageName,
-      safeIndex: safeIndex,
-      safeCount: safeCount,
+      pageIndex: safeIndex,
+      pageCount: safeCount,
       style: appearance.hudIndicatorStyle
     )
     let hudSize = CGSize(width: hudWidth, height: hudHeight)
@@ -555,10 +912,10 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
       )
     }
     let frame = NSRect(origin: targetOrigin, size: hudSize)
-    layoutEffectLayers(size: hudSize)
     panel.setFrame(frame, display: true)
+    surface.layoutSubtreeIfNeeded()
     panel.alphaValue = 1
-    panel.invalidateShadow()
+    syncPanelShadow(for: appearance.hudTheme)
     panel.orderFrontRegardless()
 
     if let s = targetScreen, let edge = placement?.dockEdge, edge != .none,
@@ -574,23 +931,24 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
   func updateRepositionAppearance(_ appearance: AppearanceConfig) {
     activeAppearance = appearance
     guard isRepositioning else { return }
-    applyStyle(
-      from: appearance,
-      safeIndex: lastPageIndex,
-      safeCount: lastPageCount,
-      dotKey: "\(lastPageIndex)/\(lastPageCount)",
+    surface.applyStyle(
+      appearance: appearance,
+      pageIndex: lastPageIndex,
+      pageCount: lastPageCount,
+      pageName: lastPageName,
       forceRebuildDots: true
     )
-    let width = measureWidth(
+    let width = HUDCapsuleSurfaceView.measureWidth(
       pageName: lastPageName,
-      safeIndex: lastPageIndex,
-      safeCount: lastPageCount,
+      pageIndex: lastPageIndex,
+      pageCount: lastPageCount,
       style: appearance.hudIndicatorStyle
     )
     let newSize = CGSize(width: width, height: hudHeight)
     let frame = NSRect(origin: panel.frame.origin, size: newSize)
-    layoutEffectLayers(size: newSize)
     panel.setFrame(frame, display: true)
+    surface.layoutSubtreeIfNeeded()
+    syncPanelShadow(for: appearance.hudTheme)
     if let screen = lastSnapScreen ?? panel.screen ?? NSScreen.main,
       lastDockedEdge != .none,
       appearance.dockGlowEnabled
@@ -607,15 +965,39 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
     }
   }
 
+  func previewAppearanceChange(
+    pageIndex: Int,
+    pageCount: Int,
+    pageName: String,
+    appearance: AppearanceConfig,
+    screen: NSScreen?,
+    placements: [String: DisplayHUDPlacement]
+  ) {
+    if isRepositioning {
+      updateRepositionAppearance(appearance)
+      return
+    }
+    show(
+      pageIndex: pageIndex,
+      pageCount: pageCount,
+      pageName: pageName,
+      animate: false,
+      appearance: appearance,
+      screen: screen,
+      placements: placements,
+      duration: 2.0
+    )
+  }
+
   func exitRepositionMode() {
     guard isRepositioning else { return }
     isRepositioning = false
     onSavePlacement = nil
-    backdrop.cancelDragIfNeeded()
-    backdrop.isDragEnabled = false
+    surface.cancelDragIfNeeded()
+    surface.isDragEnabled = false
     panel.ignoresMouseEvents = true
-    gripRingLayer.isHidden = true
-    backdrop.window?.invalidateCursorRects(for: backdrop)
+    surface.setGripRingVisible(false)
+    panel.invalidateCursorRects(for: surface)
     dockGlow.hide(animated: true)
     hideImmediate()
     onExitRepositionMode?()
@@ -641,22 +1023,20 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
 
     let safeCount = max(1, pageCount)
     let safeIndex = min(max(0, pageIndex), safeCount - 1)
-    let dotKey = "\(safeIndex)/\(safeCount)"
     let wasVisible = panel.isVisible && panel.alphaValue > 0.05
 
-    titleField.stringValue = pageName
-    applyStyle(
-      from: appearance,
-      safeIndex: safeIndex,
-      safeCount: safeCount,
-      dotKey: dotKey,
+    surface.applyStyle(
+      appearance: appearance,
+      pageIndex: safeIndex,
+      pageCount: safeCount,
+      pageName: pageName,
       forceRebuildDots: false
     )
 
-    let hudWidth = measureWidth(
+    let hudWidth = HUDCapsuleSurfaceView.measureWidth(
       pageName: pageName,
-      safeIndex: safeIndex,
-      safeCount: safeCount,
+      pageIndex: safeIndex,
+      pageCount: safeCount,
       style: appearance.hudIndicatorStyle
     )
     let hudSize = CGSize(width: hudWidth, height: hudHeight)
@@ -679,13 +1059,13 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
     let dockEdge = placement?.dockEdge ?? .none
     let offset = HUDPlacementMath.slideOffset(for: dockEdge, distance: animate ? 6 : 0)
     let targetFrame = NSRect(origin: targetOrigin, size: hudSize)
-    layoutEffectLayers(size: targetFrame.size)
 
     if !wasVisible {
       let startOrigin = NSPoint(x: targetOrigin.x + offset.x, y: targetOrigin.y + offset.y)
       panel.setFrame(NSRect(origin: startOrigin, size: targetFrame.size), display: true)
+      surface.layoutSubtreeIfNeeded()
       panel.alphaValue = animate ? 0 : 1
-      panel.invalidateShadow()
+      syncPanelShadow(for: appearance.hudTheme)
       panel.orderFrontRegardless()
       if animate {
         NSAnimationContext.runAnimationGroup { ctx in
@@ -702,11 +1082,13 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
         panel.animator().setFrame(targetFrame, display: true)
         panel.animator().alphaValue = 1
       }
-      panel.invalidateShadow()
+      surface.layoutSubtreeIfNeeded()
+      syncPanelShadow(for: appearance.hudTheme)
     } else {
       panel.setFrame(targetFrame, display: true)
+      surface.layoutSubtreeIfNeeded()
       panel.alphaValue = 1
-      panel.invalidateShadow()
+      syncPanelShadow(for: appearance.hudTheme)
     }
 
     if let s = targetScreen, dockEdge != .none, appearance.dockGlowEnabled, animate {
@@ -753,10 +1135,10 @@ private final class HUDDraggableEffectView: NSVisualEffectView {
     showGeneration &+= 1
     isRepositioning = false
     onSavePlacement = nil
-    backdrop.cancelDragIfNeeded()
-    backdrop.isDragEnabled = false
+    surface.cancelDragIfNeeded()
+    surface.isDragEnabled = false
     panel.ignoresMouseEvents = true
-    gripRingLayer.isHidden = true
+    surface.setGripRingVisible(false)
     dockGlow.hideImmediate()
     panel.alphaValue = 0
     panel.orderOut(nil)

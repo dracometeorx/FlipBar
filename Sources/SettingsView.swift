@@ -677,104 +677,186 @@ struct SettingsView: View {
 
   private func hudThemeSwatch(_ theme: HUDTheme) -> some View {
     let baseColor = swatchSwiftUIColor(store.appearance.hudTintColor)
-    let fill: AnyShapeStyle = {
+    let height: CGFloat = 18
+    return ZStack {
       switch theme {
-      case .system: return AnyShapeStyle(.regularMaterial)
-      case .liquidGlass: return AnyShapeStyle(baseColor.opacity(0.28))
-      case .frost: return AnyShapeStyle(Color.white.opacity(0.55))
-      case .graphite: return AnyShapeStyle(Color(white: 0.16))
-      case .tinted: return AnyShapeStyle(baseColor.opacity(0.85))
-      }
-    }()
-    return Capsule()
-      .fill(fill)
-      .frame(width: 44, height: 18)
-      .overlay(
+      case .system:
+        Capsule()
+          .fill(Color(nsColor: .windowBackgroundColor).opacity(0.68))
+        Capsule()
+          .fill(
+            LinearGradient(
+              colors: [Color.white.opacity(0.45), .clear],
+              startPoint: .top,
+              endPoint: .bottom
+            )
+          )
+        Capsule()
+          .strokeBorder(Color.white.opacity(0.55), lineWidth: 0.85)
+        HStack(spacing: 3) {
+          Capsule().fill(baseColor).frame(width: 9, height: 3.5)
+          Circle().fill(Color.secondary.opacity(0.48)).frame(width: 3.5, height: 3.5)
+        }
+
+      case .liquidGlass:
+        Capsule()
+          .fill(
+            LinearGradient(
+              colors: [
+                Color(red: 0.28, green: 0.54, blue: 0.86).opacity(0.16),
+                Color.white.opacity(0.08),
+                Color(red: 0.90, green: 0.58, blue: 0.48).opacity(0.14),
+              ],
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing
+            )
+          )
         Capsule()
           .strokeBorder(
-            theme == .liquidGlass || theme == .frost
-              ? Color.white.opacity(0.55) : Color.primary.opacity(0.18),
-            lineWidth: 0.8
+            LinearGradient(
+              colors: [Color.white.opacity(0.95), Color.white.opacity(0.28), Color.white.opacity(0.85)],
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing
+            ),
+            lineWidth: 1.05
           )
-      )
+        HStack(spacing: 3) {
+          Capsule().fill(baseColor).frame(width: 9, height: 3.5)
+          Circle().fill(Color.white.opacity(0.68)).frame(width: 3.5, height: 3.5)
+        }
+        .shadow(color: .black.opacity(0.28), radius: 1.2, y: 0.5)
+
+      case .frost:
+        Capsule()
+          .fill(Color(red: 0.96, green: 0.985, blue: 1.0).opacity(0.68))
+        Capsule()
+          .strokeBorder(Color.white.opacity(0.92), lineWidth: 1.1)
+        HStack(spacing: 3) {
+          Capsule().fill(baseColor).frame(width: 9, height: 3.5)
+          Circle().fill(Color(white: 0.25).opacity(0.32)).frame(width: 3.5, height: 3.5)
+        }
+
+      case .graphite:
+        Capsule()
+          .fill(
+            LinearGradient(
+              colors: [
+                Color(red: 0.14, green: 0.15, blue: 0.18).opacity(0.68),
+                Color(red: 0.05, green: 0.06, blue: 0.08).opacity(0.68),
+              ],
+              startPoint: .top,
+              endPoint: .bottom
+            )
+          )
+        Capsule()
+          .strokeBorder(Color.white.opacity(0.34), lineWidth: 0.9)
+        HStack(spacing: 3) {
+          Capsule().fill(Color.white).frame(width: 9, height: 3.5)
+          Circle().fill(Color.white.opacity(0.42)).frame(width: 3.5, height: 3.5)
+        }
+
+      case .tinted:
+        Capsule()
+          .fill(
+            LinearGradient(
+              colors: [baseColor, baseColor.opacity(0.76)],
+              startPoint: .top,
+              endPoint: .bottom
+            )
+          )
+        Capsule()
+          .fill(
+            LinearGradient(
+              colors: [Color.white.opacity(0.32), .clear],
+              startPoint: .top,
+              endPoint: .center
+            )
+          )
+        Capsule()
+          .strokeBorder(Color.white.opacity(0.45), lineWidth: 0.9)
+        HStack(spacing: 3) {
+          Capsule().fill(Color.white).frame(width: 9, height: 3.5)
+          Circle().fill(Color.white.opacity(0.55)).frame(width: 3.5, height: 3.5)
+        }
+      }
+    }
+    .frame(width: 44, height: height)
+    .shadow(color: .black.opacity(theme == .frost ? 0.12 : 0.18), radius: 2, y: 1)
   }
 
   private var hudLivePreview: some View {
-    let theme = store.appearance.hudTheme
-    let tint = HUDStyleMath.clampedTint(store.appearance.hudTintIntensity)
-    let base = swatchSwiftUIColor(store.appearance.hudTintColor)
-    let isDark = theme == .graphite || theme == .tinted || (theme == .liquidGlass && tint > 0.55)
-    let fg: Color = isDark ? .white : .primary
-    let activeDot: Color = (theme == .tinted || (theme == .liquidGlass && tint > 0.55))
-      ? .white : (theme == .graphite && store.appearance.hudTintColor == .accent ? .white : base)
-    let inactiveDot: Color = isDark ? Color.white.opacity(0.4) : Color.secondary.opacity(0.45)
+    let pos = store.navigablePagePosition()
+    let pageName = store.activePageName
+    let width = HUDCapsuleSurfaceView.measureWidth(
+      pageName: pageName,
+      pageIndex: pos.index,
+      pageCount: pos.count,
+      style: store.appearance.hudIndicatorStyle
+    )
 
     return ZStack {
-      LinearGradient(
-        colors: [
-          Color(red: 0.25, green: 0.36, blue: 0.58),
-          Color(red: 0.52, green: 0.62, blue: 0.72),
-          Color(red: 0.78, green: 0.72, blue: 0.66),
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-      )
-      .frame(height: 62)
-      .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-      HStack(spacing: 7) {
-        if store.appearance.hudIndicatorStyle != .numericAndTitle {
-          HStack(spacing: 4) {
-            Capsule().fill(activeDot).frame(width: 12, height: 5)
-            Circle().fill(inactiveDot).frame(width: 5, height: 5)
-          }
-        } else {
-          Text("1/2")
-            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-            .foregroundStyle(fg)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(
-              (isDark ? Color.white : Color.primary).opacity(0.16),
-              in: Capsule()
-            )
-        }
-        if store.appearance.hudIndicatorStyle != .dotsOnly {
-          Text(store.activePageName)
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(fg)
-        }
-      }
-      .padding(.horizontal, 12)
-      .frame(height: 28)
-      .background {
-        ZStack {
-          if theme == .graphite {
-            Capsule().fill(Color(white: 0.12).opacity(0.65 + tint * 0.25))
-          } else if theme == .tinted {
-            Capsule().fill(base.opacity(0.50 + tint * 0.45))
-          } else {
-            Capsule().fill(theme == .frost ? .thickMaterial : .regularMaterial)
-            Capsule().fill(base.opacity(theme == .system ? tint * 0.35 : tint * 0.45))
-          }
-          if theme == .liquidGlass || theme == .frost {
-            Capsule().fill(
-              LinearGradient(
-                colors: [Color.white.opacity(theme == .liquidGlass ? 0.34 : 0.24), .clear],
-                startPoint: .top,
-                endPoint: .bottom
-              )
-            )
-          }
-        }
-      }
-      .overlay(
-        Capsule().strokeBorder(
-          isDark || theme == .liquidGlass ? Color.white.opacity(0.32) : Color.primary.opacity(0.14),
-          lineWidth: 0.9
+      // High-contrast vibrant wallpaper-like backdrop so Liquid Glass refraction,
+      // icy white frost, obsidian graphite, and vivid ink tint are immediately unmistakable.
+      ZStack {
+        LinearGradient(
+          colors: [
+            Color(red: 0.08, green: 0.24, blue: 0.62),
+            Color(red: 0.10, green: 0.56, blue: 0.72),
+            Color(red: 0.94, green: 0.44, blue: 0.34),
+          ],
+          startPoint: .topLeading,
+          endPoint: .bottomTrailing
         )
+        HStack(spacing: 14) {
+          ForEach(0..<10, id: \.self) { idx in
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+              .fill(
+                idx.isMultiple(of: 2)
+                  ? Color.white.opacity(0.20)
+                  : Color.black.opacity(0.18)
+              )
+              .frame(width: 14, height: 96)
+              .rotationEffect(.degrees(22))
+          }
+        }
+        Circle()
+          .fill(
+            RadialGradient(
+              colors: [Color(red: 1.0, green: 0.84, blue: 0.32).opacity(0.85), .clear],
+              center: .center,
+              startRadius: 2,
+              endRadius: 56
+            )
+          )
+          .frame(width: 112, height: 112)
+          .offset(x: -78, y: -12)
+        Circle()
+          .fill(
+            RadialGradient(
+              colors: [Color(red: 0.96, green: 0.28, blue: 0.62).opacity(0.75), .clear],
+              center: .center,
+              startRadius: 2,
+              endRadius: 52
+            )
+          )
+          .frame(width: 104, height: 104)
+          .offset(x: 68, y: 14)
+      }
+      .frame(height: 68)
+      .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+      HUDLivePreviewRepresentable(
+        appearance: store.appearance,
+        pageIndex: pos.index,
+        pageCount: pos.count,
+        pageName: pageName
       )
-      .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
+      .frame(width: width, height: HUDCapsuleSurfaceView.defaultHeight)
+      .shadow(
+        color: .black.opacity(store.appearance.hudTheme == .liquidGlass ? 0.0 : 0.24),
+        radius: 8,
+        y: 3
+      )
     }
   }
 
@@ -984,5 +1066,37 @@ struct SettingsView: View {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
           .strokeBorder(Color.primary.opacity(0.075), lineWidth: 0.75)
       )
+  }
+}
+
+private struct HUDLivePreviewRepresentable: NSViewRepresentable {
+  let appearance: AppearanceConfig
+  let pageIndex: Int
+  let pageCount: Int
+  let pageName: String
+
+  func makeNSView(context: Context) -> HUDCapsuleSurfaceView {
+    let view = HUDCapsuleSurfaceView(
+      frame: NSRect(x: 0, y: 0, width: 132, height: HUDCapsuleSurfaceView.defaultHeight),
+      withinWindowBlending: true
+    )
+    view.applyStyle(
+      appearance: appearance,
+      pageIndex: pageIndex,
+      pageCount: pageCount,
+      pageName: pageName,
+      forceRebuildDots: true
+    )
+    return view
+  }
+
+  func updateNSView(_ nsView: HUDCapsuleSurfaceView, context: Context) {
+    nsView.applyStyle(
+      appearance: appearance,
+      pageIndex: pageIndex,
+      pageCount: pageCount,
+      pageName: pageName,
+      forceRebuildDots: false
+    )
   }
 }

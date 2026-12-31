@@ -48,7 +48,23 @@ import SwiftUI
     }
     store.hudAppearanceChanged = { [weak self] in
       guard let self else { return }
-      self.pageHUD.updateRepositionAppearance(self.store.appearance)
+      if self.store.isRepositioningHUD {
+        self.pageHUD.updateRepositionAppearance(self.store.appearance)
+      } else if self.settingsWindow.window?.isVisible == true {
+        let pos = self.store.navigablePagePosition()
+        let targetScreen =
+          self.settingsWindow.window?.screen
+          ?? self.item.button?.window?.screen
+          ?? NSScreen.main
+        self.pageHUD.previewAppearanceChange(
+          pageIndex: pos.index,
+          pageCount: pos.count,
+          pageName: self.store.activePageName,
+          appearance: self.store.appearance,
+          screen: targetScreen,
+          placements: self.store.hudPlacements
+        )
+      }
     }
     pageHUD.onExitRepositionMode = { [weak self] in
       guard let self else { return }
