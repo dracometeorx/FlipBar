@@ -1759,6 +1759,234 @@ import Foundation
     check(hiddenOnlyLayout.hasConfiguredHiddenApps)
     check(hiddenOnlyLayout.configuredHiddenCount == 1)
 
+    // BatteryDisplayMath unit tests
+    check(
+      BatteryDisplayMath.visualState(
+        percentage: 85, isPluggedIn: false, isCharging: false, isFullyCharged: false, isLowPowerMode: false)
+        == .discharging
+    )
+    check(
+      BatteryDisplayMath.visualState(
+        percentage: 15, isPluggedIn: false, isCharging: false, isFullyCharged: false, isLowPowerMode: false)
+        == .discharging
+    )
+    check(
+      BatteryDisplayMath.visualState(
+        percentage: 42, isPluggedIn: true, isCharging: true, isFullyCharged: false, isLowPowerMode: false)
+        == .charging
+    )
+    check(
+      BatteryDisplayMath.visualState(
+        percentage: 100, isPluggedIn: true, isCharging: false, isFullyCharged: true, isLowPowerMode: false)
+        == .charged
+    )
+    check(
+      BatteryDisplayMath.visualState(
+        percentage: 80, isPluggedIn: true, isCharging: false, isFullyCharged: false, isLowPowerMode: false)
+        == .pluggedNotCharging
+    )
+    check(
+      BatteryDisplayMath.visualState(
+        percentage: 42, isPluggedIn: true, isCharging: true, isFullyCharged: false, isLowPowerMode: true)
+        == .lowPower
+    )
+    check(
+      BatteryDisplayMath.visualState(
+        percentage: 10, isPluggedIn: false, isCharging: false, isFullyCharged: false, isLowPowerMode: true)
+        == .lowPower
+    )
+    check(BatteryDisplayMath.iconOverlay(isPluggedIn: true, isCharging: true) == .bolt)
+    check(BatteryDisplayMath.iconOverlay(isPluggedIn: true, isCharging: false) == .plug)
+    check(BatteryDisplayMath.iconOverlay(isPluggedIn: false, isCharging: false) == .none)
+
+    check(BatteryDisplayMath.formatTimeRemaining(minutes: 42) == "0:42")
+    check(BatteryDisplayMath.formatTimeRemaining(minutes: 318) == "5:18")
+    check(BatteryDisplayMath.formatTimeRemaining(minutes: 0) == nil)
+    check(BatteryDisplayMath.formatTimeRemaining(minutes: -1) == nil)
+    check(BatteryDisplayMath.formatTimeRemaining(minutes: 65535) == nil)
+
+    check(
+      BatteryDisplayMath.menuBarSubtitle(
+        percentage: 100, isPluggedIn: true, isCharging: false, isFullyCharged: true,
+        timeToEmpty: 120, timeToFull: 30) == nil
+    )
+    check(
+      BatteryDisplayMath.menuBarSubtitle(
+        percentage: 76, isPluggedIn: true, isCharging: true, isFullyCharged: false,
+        timeToEmpty: nil, timeToFull: 42) == "0:42"
+    )
+    check(
+      BatteryDisplayMath.menuBarSubtitle(
+        percentage: 84, isPluggedIn: false, isCharging: false, isFullyCharged: false,
+        timeToEmpty: 318, timeToFull: nil) == "5:18"
+    )
+    check(
+      BatteryDisplayMath.menuBarSubtitle(
+        percentage: 84, isPluggedIn: false, isCharging: false, isFullyCharged: false,
+        timeToEmpty: -1, timeToFull: nil) == nil
+    )
+
+    check(BatteryDisplayMath.healthPercent(maxCapacityMah: 4658, designCapacityMah: 4629) == 100)
+    check(BatteryDisplayMath.healthPercent(maxCapacityMah: 4166, designCapacityMah: 4629) == 90)
+    check(BatteryDisplayMath.healthPercent(maxCapacityMah: nil, designCapacityMah: 4629) == nil)
+
+    let pwFromLoad = BatteryDisplayMath.powerWatts(
+      systemLoadMilliwatts: 7610, voltageMV: 13240, amperageMA: -82)
+    check(pwFromLoad != nil && abs(pwFromLoad! - 7.61) < 0.001)
+    let pwFromVI = BatteryDisplayMath.powerWatts(
+      systemLoadMilliwatts: nil, voltageMV: 12000, amperageMA: -500)
+    check(pwFromVI != nil && abs(pwFromVI! - 6.0) < 0.001)
+
+    let t1 = BatteryDisplayMath.temperatureCelsius(raw: 3300)
+    check(t1 != nil && abs(t1! - 33.0) < 0.01)
+    let t2 = BatteryDisplayMath.temperatureCelsius(raw: 30615)
+    check(t2 != nil && abs(t2! - 33.0) < 0.01)
+    check(BatteryDisplayMath.temperatureCelsius(raw: -5) == nil)
+
+    var hist: [BatteryHistorySample] = []
+    let s1 = BatteryHistorySample(timestamp: 1000, level: 80, isCharging: false, isLowPower: false)
+    let s2 = BatteryHistorySample(timestamp: 1030, level: 80, isCharging: false, isLowPower: false)
+    let s3 = BatteryHistorySample(timestamp: 1030, level: 79, isCharging: false, isLowPower: false)
+    hist = BatteryDisplayMath.appendHistory(hist, sample: s1, maxCount: 3, minInterval: 120)
+    hist = BatteryDisplayMath.appendHistory(hist, sample: s2, maxCount: 3, minInterval: 120)
+    check(hist.count == 1)
+    hist = BatteryDisplayMath.appendHistory(hist, sample: s3, maxCount: 3, minInterval: 120)
+    check(hist.count == 2)
+    hist = BatteryDisplayMath.appendHistory(
+      hist, sample: BatteryHistorySample(timestamp: 1200, level: 78, isCharging: false, isLowPower: false),
+      maxCount: 3, minInterval: 120)
+    hist = BatteryDisplayMath.appendHistory(
+      hist, sample: BatteryHistorySample(timestamp: 1400, level: 77, isCharging: false, isLowPower: false),
+      maxCount: 3, minInterval: 120)
+    check(hist.count == 3 && hist.first?.level == 79 && hist.last?.level == 77)
+
+    // BatteryPopoverGeometry tests
+    let mbpVisible = CGRect(x: 0, y: 0, width: 1512, height: 945)
+    let mbpAnchor = CGRect(x: 898, y: 945, width: 68, height: 37)
+    let popFrame = BatteryPopoverGeometry.panelFrame(
+      anchorFrame: mbpAnchor,
+      visibleFrame: mbpVisible,
+      contentSize: CGSize(width: 286, height: 580)
+    )
+    check(popFrame.maxY == 939)
+    check(popFrame.maxY <= mbpVisible.maxY - 6)
+    check(popFrame.minY >= mbpVisible.minY + 8)
+    check(abs(popFrame.midX - mbpAnchor.midX) <= 1.0)
+    check(popFrame.width == 286 && popFrame.height == 580)
+
+    // Right-edge clamping
+    let rightAnchor = CGRect(x: 1460, y: 945, width: 48, height: 37)
+    let rightFrame = BatteryPopoverGeometry.panelFrame(
+      anchorFrame: rightAnchor,
+      visibleFrame: mbpVisible,
+      contentSize: CGSize(width: 286, height: 580)
+    )
+    check(rightFrame.maxX <= mbpVisible.maxX - 8)
+    check(rightFrame.maxY == 939)
+
+    // Left-edge clamping
+    let leftAnchor = CGRect(x: 4, y: 945, width: 48, height: 37)
+    let leftFrame = BatteryPopoverGeometry.panelFrame(
+      anchorFrame: leftAnchor,
+      visibleFrame: mbpVisible,
+      contentSize: CGSize(width: 286, height: 580)
+    )
+    check(leftFrame.minX >= mbpVisible.minX + 8)
+    check(leftFrame.maxY == 939)
+
+    // Short screen height clamping (never pushed above menu bar)
+    let shortVisible = CGRect(x: 0, y: 40, width: 1280, height: 420)
+    let shortAnchor = CGRect(x: 600, y: 460, width: 68, height: 24)
+    let shortFrame = BatteryPopoverGeometry.panelFrame(
+      anchorFrame: shortAnchor,
+      visibleFrame: shortVisible,
+      contentSize: CGSize(width: 286, height: 600)
+    )
+    check(shortFrame.maxY <= shortVisible.maxY - 6)
+    check(shortFrame.minY >= shortVisible.minY + 8)
+    check(shortFrame.height == 406)
+
+    // Multi-monitor negative/non-zero origin
+    let extVisible = CGRect(x: -1920, y: 120, width: 1920, height: 1056)
+    let extAnchor = CGRect(x: -300, y: 1176, width: 68, height: 24)
+    let extFrame = BatteryPopoverGeometry.panelFrame(
+      anchorFrame: extAnchor,
+      visibleFrame: extVisible,
+      contentSize: CGSize(width: 286, height: 580)
+    )
+    check(extFrame.maxY == extVisible.maxY - 6)
+    check(extFrame.minY >= extVisible.minY + 8)
+    check(extFrame.minX >= extVisible.minX + 8 && extFrame.maxX <= extVisible.maxX - 8)
+
+    // Layout.batteryWidget tests
+    let batID = Layout.batteryWidget
+    check(SystemItemInfo.isSystemOrOwn(bundle: batID))
+    check(!Layout.eligible(batID))
+
+    var batLayout = Layout([])
+    check(batLayout.batteryWidgetPlacement == .alwaysVisible)
+    check(batLayout.batteryWidgetBucket() == .alwaysVisible)
+    check(batLayout.isPinnedKey(batID))
+
+    let itemsWithoutBat: [ItemDescriptor] = [
+      ItemDescriptor(key: Layout.own, bundle: Layout.own, name: "FlipBar", subLabel: "", frame: CGRect(x: 100, y: 0, width: 24, height: 24), isSystem: true),
+      ItemDescriptor(key: "com.apple.clock", bundle: "com.apple.clock", name: "Clock", subLabel: "", frame: CGRect(x: 200, y: 0, width: 40, height: 24), isSystem: true),
+    ]
+    check(!batLayout.resolvedItemOrder(for: .alwaysVisible, liveItems: itemsWithoutBat).contains(batID))
+
+    let itemsWithBat = itemsWithoutBat + [
+      ItemDescriptor(key: batID, bundle: batID, name: "Battery", subLabel: "", frame: CGRect(x: 150, y: 0, width: 58, height: 24), isSystem: true, symbolName: "battery.100"),
+    ]
+    let pinnedInitial = batLayout.resolvedItemOrder(for: .alwaysVisible, liveItems: itemsWithBat)
+    check(pinnedInitial == [Layout.own, batID, "com.apple.clock"])
+
+    // Reorder within alwaysVisible
+    batLayout.dropItem(batID, from: .alwaysVisible, into: .alwaysVisible, before: Layout.own, liveItems: itemsWithBat)
+    check(batLayout.resolvedItemOrder(for: .alwaysVisible, liveItems: itemsWithBat) == [batID, Layout.own, "com.apple.clock"])
+
+    // Reorder within page 0 (stays pinned)
+    batLayout.dropItem(batID, from: .page(0), into: .page(0), before: "com.apple.clock", liveItems: itemsWithBat)
+    check(batLayout.batteryWidgetPlacement == .alwaysVisible)
+
+    // Cross-bucket drag to page 1
+    batLayout.dropItem(batID, from: .alwaysVisible, into: .page(1), before: nil, liveItems: itemsWithBat)
+    check(batLayout.batteryWidgetPlacement == .page("page-2"))
+    check(batLayout.batteryWidgetBucket() == .page(1))
+    check(!batLayout.isPinnedKey(batID))
+    check(batLayout.resolvedItemOrder(for: .page(1), liveItems: itemsWithBat).contains(batID))
+    check(!batLayout.resolvedItemOrder(for: .alwaysVisible, liveItems: itemsWithBat).contains(batID))
+
+    // Cross-bucket drag to alwaysHidden
+    batLayout.dropItem(batID, from: .page(1), into: .alwaysHidden, before: nil, liveItems: itemsWithBat)
+    check(batLayout.batteryWidgetPlacement == .alwaysHidden)
+    check(batLayout.batteryWidgetBucket() == .alwaysHidden)
+    check(!batLayout.alwaysHidden.contains(batID))
+    check(batLayout.resolvedItemOrder(for: .alwaysHidden, liveItems: itemsWithBat).contains(batID))
+
+    // LayoutSnapshot JSON round-trip with batteryWidgetPlacement & hiddenIndex
+    let encodedBatSnap = try! JSONEncoder().encode(batLayout.snapshot)
+    let decodedBatSnap = try! JSONDecoder().decode(LayoutSnapshot.self, from: encodedBatSnap)
+    check(decodedBatSnap.batteryWidgetPlacement == .alwaysHidden)
+    check(decodedBatSnap.batteryWidgetHiddenIndex == 0)
+    let restoredBatLayout = Layout(snapshot: decodedBatSnap)
+    check(restoredBatLayout.batteryWidgetPlacement == .alwaysHidden)
+    check(restoredBatLayout.resolvedItemOrder(for: .alwaysHidden, liveItems: itemsWithBat).contains(batID))
+
+    // Legacy snapshot JSON without batteryWidgetPlacement defaults to .alwaysVisible
+    let legacyBatJSON = #"{"alwaysVisible":[],"pages":[{"id":"page-1","name":"Page 1","apps":[]},{"id":"page-2","name":"Page 2","apps":[]}],"alwaysHidden":[]}"#.data(using: .utf8)!
+    let legacyBatSnap = try! JSONDecoder().decode(LayoutSnapshot.self, from: legacyBatJSON)
+    check(legacyBatSnap.batteryWidgetPlacement == .alwaysVisible)
+    check(legacyBatSnap.batteryWidgetHiddenIndex == nil)
+
+    // removePage fallback when batteryWidgetPlacement references deleted page
+    let extraIdx = batLayout.addPage(name: "Extra")
+    let extraID = batLayout.pages[extraIdx].id
+    batLayout.setBatteryWidgetPlacement(.page(extraID))
+    check(batLayout.batteryWidgetBucket() == .page(extraIdx))
+    batLayout.removePage(at: extraIdx)
+    check(batLayout.batteryWidgetPlacement == .page("page-1"))
+    check(batLayout.batteryWidgetBucket() == .page(0))
+
     print(
       "\(n) checks passed. MenuBarClientCore configuration only (no activation): \(FBVisibility.checkConfiguration())"
     )

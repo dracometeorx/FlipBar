@@ -667,6 +667,36 @@ struct SettingsView: View {
           .toggleStyle(.switch)
         }
       }
+
+      VStack(alignment: .leading, spacing: 10) {
+        sectionTitle(L10n.tr("appearance.battery.title"))
+        settingsCard {
+          VStack(alignment: .leading, spacing: 12) {
+            Toggle(
+              L10n.tr("appearance.battery.show"),
+              isOn: Binding(
+                get: { store.appearance.showBatteryWidget },
+                set: store.setShowBatteryWidget
+              )
+            )
+            if store.appearance.showBatteryWidget {
+              Divider()
+              Toggle(
+                L10n.tr("appearance.battery.colorStatus"),
+                isOn: Binding(
+                  get: { store.appearance.batteryColorStatus },
+                  set: store.setBatteryColorStatus
+                )
+              )
+            }
+            Text(L10n.tr("appearance.battery.hint"))
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          .toggleStyle(.switch)
+        }
+      }
     }
   }
 

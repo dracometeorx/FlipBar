@@ -374,6 +374,7 @@ struct MenuBarLayoutView: View {
 
   private func iconChip(item: ItemDescriptor, bucket: IconBucket) -> some View {
     let isOwn = item.bundle == Layout.own
+    let isBatteryWidget = item.bundle == Layout.batteryWidget
     let isSys = item.isSystem || SystemItemInfo.isSystemOrOwn(bundle: item.bundle)
     let actualBucket = store.layout.bucket(of: item.bundle)
     let showPinnedCue: Bool = {
@@ -394,16 +395,19 @@ struct MenuBarLayoutView: View {
       if item.bundle == Layout.own {
         return store.appearance.menuBarIcon.symbolName(isOpen: false, isActive: false)
       }
+      if isBatteryWidget {
+        return "battery.100"
+      }
       return item.symbolName ?? "macwindow"
     }()
-    let showSysText = isSys && item.bundle != Layout.own && (item.symbolName == nil || item.symbolName == "macwindow")
+    let showSysText = isSys && !isOwn && !isBatteryWidget && (item.symbolName == nil || item.symbolName == "macwindow")
     let pinnedTint = Color(red: 0.14, green: 0.56, blue: 0.62)
 
     return HStack(spacing: 3) {
       if isSys {
         Image(systemName: sysSymbol)
           .font(.system(size: 13.5, weight: .medium))
-          .foregroundStyle(item.bundle == Layout.own ? Color.accentColor : Color.primary)
+          .foregroundStyle((isOwn || isBatteryWidget) ? Color.accentColor : Color.primary)
           .frame(width: 20, height: 20)
         if showSysText {
           Text(String(item.name.prefix(5)))
@@ -478,6 +482,8 @@ struct MenuBarLayoutView: View {
     .help(
       isOwn
         ? L10n.tr("layout.chip.help.own")
+        : isBatteryWidget
+        ? L10n.tr("layout.chip.help.batteryWidget")
         : isSys
         ? L10n.tr("layout.chip.help.sys", item.name)
         : (showPinnedCue
@@ -511,7 +517,7 @@ struct MenuBarLayoutView: View {
         }
         .disabled(pos >= itemsInBucket.count - 1)
       }
-      if !isSys || isOwn {
+      if !isSys || isOwn || isBatteryWidget {
         if bucket != .alwaysHidden { Divider() }
         Button {
           store.assign(item.bundle, to: .alwaysVisible)
@@ -531,7 +537,7 @@ struct MenuBarLayoutView: View {
               Label(page.localizedDisplayName, systemImage: "checkmark")
             } else {
               Text(
-                isOwn
+                (isOwn || isBatteryWidget)
                   ? L10n.tr("layout.ctx.showOnlyOn", page.localizedDisplayName)
                   : L10n.tr("layout.ctx.moveToPage", page.localizedDisplayName)
               )

@@ -69,8 +69,10 @@ import SwiftUI
   var swapStateChanged: () -> Void = {}
   var languageChanged: () -> Void = {}
   var hudAppearanceChanged: () -> Void = {}
+  var batteryWidgetChanged: () -> Void = {}
   var openSettingsWindow: (SettingsSection) -> Void = { _ in }
   var ownStatusItemFrame: () -> CGRect? = { nil }
+  var batteryWidgetStatusItemFrame: () -> CGRect? = { nil }
   var cancelActiveTransition: () -> Void = {}
   var previewHUDAction: () -> Void = {}
   var setRepositionHUDAction: (Bool) -> Void = { _ in }
@@ -81,6 +83,16 @@ import SwiftUI
   var shouldHideOwnStatusItem: Bool {
     guard trusted && scroll else { return false }
     switch layout.ownIconPlacement {
+    case .alwaysVisible: return false
+    case .alwaysHidden: return true
+    case .page(let id):
+      guard enabled && canEnable, layout.pages.indices.contains(activePageIndex) else { return false }
+      return layout.pages[activePageIndex].id != id
+    }
+  }
+  var shouldHideBatteryWidget: Bool {
+    guard appearance.showBatteryWidget else { return true }
+    switch layout.batteryWidgetPlacement {
     case .alwaysVisible: return false
     case .alwaysHidden: return true
     case .page(let id):
@@ -131,6 +143,8 @@ import SwiftUI
     let hapticFeedback = d.object(forKey: "hapticFeedback") as? Bool ?? true
     let dockGlowEnabled = d.object(forKey: "dockGlowEnabled") as? Bool ?? true
     let dockGlowColor = HUDTintColor(rawValue: d.string(forKey: "dockGlowColor") ?? "") ?? .violet
+    let showBatteryWidget = d.object(forKey: "showBatteryWidget") as? Bool ?? true
+    let batteryColorStatus = d.object(forKey: "batteryColorStatus") as? Bool ?? true
     hudPlacements =
       d.data(forKey: "hudDisplayPlacementsV1").flatMap {
         try? JSONDecoder().decode([String: DisplayHUDPlacement].self, from: $0)
@@ -147,7 +161,9 @@ import SwiftUI
       hudIndicatorStyle: hudIndicatorStyle,
       hapticFeedback: hapticFeedback,
       dockGlowEnabled: dockGlowEnabled,
-      dockGlowColor: dockGlowColor
+      dockGlowColor: dockGlowColor,
+      showBatteryWidget: showBatteryWidget,
+      batteryColorStatus: batteryColorStatus
     )
     if migrateHidden { save() }
     d.set(hideMenuBarIcon, forKey: "hideMenuBarIcon")
@@ -410,6 +426,7 @@ import SwiftUI
     let batch = Batch()
     let sysBatch = Batch()
     let ownFrame = ownStatusItemFrame()
+    let batteryFrame = appearance.showBatteryWidget ? batteryWidgetStatusItemFrame() : nil
     for (id, pid, name) in work {
       group.enter()
       scanner.addOperation {
@@ -420,7 +437,7 @@ import SwiftUI
     group.enter()
     scanner.addOperation {
       defer { group.leave() }
-      sysBatch.add(MenuAccess.scanSystemItems(ownFrame: ownFrame))
+      sysBatch.add(MenuAccess.scanSystemItems(ownFrame: ownFrame, batteryFrame: batteryFrame))
     }
     group.notify(queue: .main) { [weak self] in
       guard let self else { return }
@@ -498,6 +515,7 @@ import SwiftUI
   private func scanEntriesAndSystemNow() async -> (thirdParty: [Extra], system: [Extra]) {
     let work = scanTargets()
     let ownFrame = ownStatusItemFrame()
+    let batteryFrame = appearance.showBatteryWidget ? batteryWidgetStatusItemFrame() : nil
     return await withCheckedContinuation { continuation in
       let group = DispatchGroup()
       let batch = Batch()
@@ -512,7 +530,7 @@ import SwiftUI
       group.enter()
       scanner.addOperation {
         defer { group.leave() }
-        sysBatch.add(MenuAccess.scanSystemItems(ownFrame: ownFrame))
+        sysBatch.add(MenuAccess.scanSystemItems(ownFrame: ownFrame, batteryFrame: batteryFrame))
       }
       group.notify(queue: .main) {
         let sorted = batch.results().sorted {
@@ -593,6 +611,10 @@ import SwiftUI
       setOwnIconPlacement(layout.ownIconPlacement(for: bucket))
       return
     }
+    if id == Layout.batteryWidget {
+      setBatteryWidgetPlacement(layout.ownIconPlacement(for: bucket))
+      return
+    }
     recordKnownBundle(id)
     layout.assign(id, to: bucket)
     save()
@@ -629,12 +651,28 @@ import SwiftUI
   }
 
   var liveDescriptors: [ItemDescriptor] {
-    // Page changes can hide or restore our status item between scans.
+    // Page changes can hide or restore our status items between scans.
     let own = ItemDescriptor(
       key: Layout.own, bundle: Layout.own, name: "FlipBar", subLabel: "",
       frame: ownStatusItemFrame(), isSystem: true)
-    let system = systemEntries.filter { $0.bundle != Layout.own }.map(\.descriptor)
-    return entries.map(\.descriptor) + system + [own]
+    let system = systemEntries
+      .filter { $0.bundle != Layout.own && $0.bundle != Layout.batteryWidget }
+      .map(\.descriptor)
+    var extras: [ItemDescriptor] = [own]
+    if appearance.showBatteryWidget {
+      extras.append(
+        ItemDescriptor(
+          key: Layout.batteryWidget,
+          bundle: Layout.batteryWidget,
+          name: L10n.tr("battery.layout.name"),
+          subLabel: "",
+          frame: batteryWidgetStatusItemFrame(),
+          isSystem: true,
+          symbolName: "battery.100"
+        )
+      )
+    }
+    return entries.map(\.descriptor) + system + extras
   }
 
   func subItems(for bundle: String) -> [Extra] {
@@ -647,7 +685,9 @@ import SwiftUI
     for d in descriptors {
       liveByKey[d.key] = d
     }
-    return layout.resolvedItemOrder(for: bucket, liveItems: descriptors).map { key in
+    return layout.resolvedItemOrder(for: bucket, liveItems: descriptors)
+      .filter { appearance.showBatteryWidget || $0 != Layout.batteryWidget }
+      .map { key in
       if let live = liveByKey[key] {
         return live
       }
@@ -745,6 +785,10 @@ import SwiftUI
     endDrag()
     if draggedKey == Layout.own {
       saveOwnIconPlacement()
+      return true
+    }
+    if draggedKey == Layout.batteryWidget {
+      saveBatteryWidgetPlacement()
       return true
     }
     recordKnownBundle(ItemKey.bundle(from: draggedKey))
@@ -1024,6 +1068,26 @@ import SwiftUI
     hudAppearanceChanged()
   }
 
+  func setShowBatteryWidget(_ value: Bool) {
+    appearance.showBatteryWidget = value
+    defaults.set(value, forKey: "showBatteryWidget")
+    if value && layout.batteryWidgetPlacement == .alwaysHidden {
+      layout.setBatteryWidgetPlacement(.alwaysVisible)
+      save()
+    }
+    batteryWidgetChanged()
+    appearanceChanged()
+    if trusted && !reordering {
+      refresh()
+    }
+  }
+
+  func setBatteryColorStatus(_ value: Bool) {
+    appearance.batteryColorStatus = value
+    defaults.set(value, forKey: "batteryColorStatus")
+    batteryWidgetChanged()
+  }
+
   func previewHUD() {
     if isRepositioningHUD {
       setRepositioningHUD(false)
@@ -1092,6 +1156,18 @@ import SwiftUI
       setScroll(true)
     }
     if enabled { updateVisibility() }
+    appearanceChanged()
+  }
+
+  func setBatteryWidgetPlacement(_ placement: OwnIconPlacement) {
+    layout.setBatteryWidgetPlacement(placement)
+    saveBatteryWidgetPlacement()
+  }
+
+  private func saveBatteryWidgetPlacement() {
+    save()
+    if enabled { updateVisibility() }
+    batteryWidgetChanged()
     appearanceChanged()
   }
 

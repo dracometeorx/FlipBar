@@ -357,6 +357,8 @@ struct AppearanceConfig: Equatable {
   var hapticFeedback: Bool = true
   var dockGlowEnabled: Bool = true
   var dockGlowColor: HUDTintColor = .violet
+  var showBatteryWidget: Bool = true
+  var batteryColorStatus: Bool = true
 
   func statusItemTitle(
     active: Bool, hiddenCount: Int, activePageIndex: Int = 0, pageCount: Int = 2
@@ -587,5 +589,156 @@ enum PermissionGuideMath {
       }
     }
     return best
+  }
+}
+
+// MARK: - Battery Widget Math (Foundation-only)
+
+enum BatteryVisualState: Equatable {
+  case discharging
+  case charging
+  case charged
+  case pluggedNotCharging
+  case lowPower
+}
+
+enum BatteryIconOverlay: Equatable {
+  case none
+  case bolt
+  case plug
+}
+
+struct BatteryHistorySample: Codable, Equatable {
+  let timestamp: TimeInterval
+  let level: Int
+  let isCharging: Bool
+  let isLowPower: Bool
+}
+
+enum BatteryDisplayMath {
+  static func visualState(
+    percentage: Int,
+    isPluggedIn: Bool,
+    isCharging: Bool,
+    isFullyCharged: Bool,
+    isLowPowerMode: Bool
+  ) -> BatteryVisualState {
+    if isLowPowerMode {
+      return .lowPower
+    }
+    if isCharging {
+      return .charging
+    }
+    if isPluggedIn {
+      return (isFullyCharged || percentage >= 100) ? .charged : .pluggedNotCharging
+    }
+    return .discharging
+  }
+
+  static func iconOverlay(isPluggedIn: Bool, isCharging: Bool) -> BatteryIconOverlay {
+    if isCharging { return .bolt }
+    if isPluggedIn { return .plug }
+    return .none
+  }
+
+  static func formatTimeRemaining(minutes: Int?) -> String? {
+    guard let minutes, minutes > 0, minutes <= 1440 else { return nil }
+    return String(format: "%d:%02d", minutes / 60, minutes % 60)
+  }
+
+  static func menuBarSubtitle(
+    percentage: Int,
+    isPluggedIn: Bool,
+    isCharging: Bool,
+    isFullyCharged: Bool,
+    timeToEmpty: Int?,
+    timeToFull: Int?
+  ) -> String? {
+    if isPluggedIn && !isCharging && (isFullyCharged || percentage >= 100) {
+      return nil
+    }
+    if isCharging {
+      return formatTimeRemaining(minutes: timeToFull)
+    }
+    if !isPluggedIn {
+      return formatTimeRemaining(minutes: timeToEmpty)
+    }
+    return nil
+  }
+
+  static func healthPercent(maxCapacityMah: Int?, designCapacityMah: Int?) -> Int? {
+    guard let maxCap = maxCapacityMah, let designCap = designCapacityMah,
+      maxCap > 0, designCap > 0
+    else { return nil }
+    return min(100, Int((Double(maxCap) / Double(designCap) * 100.0).rounded()))
+  }
+
+  static func powerWatts(systemLoadMilliwatts: Int?, voltageMV: Int?, amperageMA: Int?) -> Double? {
+    if let mw = systemLoadMilliwatts, mw > 0 {
+      return Double(mw) / 1000.0
+    }
+    if let mv = voltageMV, let ma = amperageMA, mv > 0 {
+      return abs(Double(mv) * Double(ma)) / 1_000_000.0
+    }
+    return nil
+  }
+
+  static func temperatureCelsius(raw: Int?) -> Double? {
+    guard let raw, raw > 0 else { return nil }
+    let celsius: Double
+    if raw >= 20000 {
+      celsius = (Double(raw) / 100.0) - 273.15
+    } else if raw >= 1000 && raw < 10000 {
+      celsius = Double(raw) / 100.0
+    } else if raw < 100 {
+      celsius = Double(raw)
+    } else {
+      return nil
+    }
+    guard celsius >= 0 && celsius <= 100 else { return nil }
+    return celsius
+  }
+
+  static func appendHistory(
+    _ existing: [BatteryHistorySample],
+    sample: BatteryHistorySample,
+    maxCount: Int = 60,
+    minInterval: TimeInterval = 120
+  ) -> [BatteryHistorySample] {
+    if let last = existing.last,
+      sample.timestamp - last.timestamp < minInterval,
+      sample.level == last.level,
+      sample.isCharging == last.isCharging,
+      sample.isLowPower == last.isLowPower
+    {
+      return existing
+    }
+    var updated = existing
+    updated.append(sample)
+    if updated.count > maxCount {
+      updated.removeFirst(updated.count - maxCount)
+    }
+    return updated
+  }
+}
+
+enum BatteryPopoverGeometry {
+  static func panelFrame(
+    anchorFrame: CGRect,
+    visibleFrame: CGRect,
+    contentSize: CGSize,
+    gap: CGFloat = 6,
+    margin: CGFloat = 8
+  ) -> CGRect {
+    let width = max(200, ceil(contentSize.width))
+    let topY = min(anchorFrame.minY, visibleFrame.maxY) - gap
+    let maxAvailableHeight = max(200, topY - (visibleFrame.minY + margin))
+    let height = min(max(120, ceil(contentSize.height)), maxAvailableHeight)
+    let originY = max(visibleFrame.minY + margin, topY - height)
+    let idealX = anchorFrame.midX - width / 2
+    let minX = visibleFrame.minX + margin
+    let maxX = max(minX, visibleFrame.maxX - width - margin)
+    let originX = min(max(idealX, minX), maxX)
+    return CGRect(x: round(originX), y: round(originY), width: width, height: height)
   }
 }

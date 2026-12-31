@@ -195,7 +195,7 @@ enum MenuAccess {
     }
   }
 
-  static func scanSystemItems(ownFrame: CGRect?) -> [Extra] {
+  static func scanSystemItems(ownFrame: CGRect?, batteryFrame: CGRect? = nil) -> [Extra] {
     guard trusted() else { return [] }
     let systemBundles = [
       "com.apple.MenuBarAgent",
@@ -288,6 +288,25 @@ enum MenuAccess {
           frame: ownFrame,
           isSystem: true,
           symbolName: nil
+        )
+      )
+    }
+
+    if let batteryFrame, batteryFrame.width >= 6, batteryFrame.height >= 6 {
+      let batteryName = L10n.tr("battery.layout.name")
+      results.append(
+        Extra(
+          bundle: Layout.batteryWidget,
+          pid: ProcessInfo.processInfo.processIdentifier,
+          index: 1,
+          name: batteryName,
+          title: batteryName,
+          identifier: "FlipBarBatteryWidget",
+          itemKey: Layout.batteryWidget,
+          subLabel: "",
+          frame: batteryFrame,
+          isSystem: true,
+          symbolName: "battery.100"
         )
       )
     }
@@ -478,7 +497,8 @@ enum MenuAccess {
 
   static func liveFramesByItemKey(
     forBundles bundles: Set<String>,
-    ownFrame: CGRect?
+    ownFrame: CGRect?,
+    batteryFrame: CGRect? = nil
   ) -> [String: CGRect] {
     guard !bundles.isEmpty, trusted() else { return [:] }
     var result: [String: CGRect] = [:]
@@ -486,13 +506,18 @@ enum MenuAccess {
     if bundles.contains(ownID), let ownFrame, ownFrame.width >= 6, ownFrame.height >= 6 {
       result[ownID] = ownFrame
     }
+    if bundles.contains(Layout.batteryWidget),
+      let batteryFrame, batteryFrame.width >= 6, batteryFrame.height >= 6
+    {
+      result[Layout.batteryWidget] = batteryFrame
+    }
     let systemBundles: Set<String> = [
       "com.apple.MenuBarAgent",
       "com.apple.controlcenter",
       "com.apple.TextInputMenuAgent",
     ]
     if !bundles.isDisjoint(with: systemBundles) {
-      for item in scanSystemItems(ownFrame: ownFrame)
+      for item in scanSystemItems(ownFrame: ownFrame, batteryFrame: batteryFrame)
       where bundles.contains(item.bundle) {
         if let f = item.frame, f.width >= 6 {
           result[item.itemKey] = f

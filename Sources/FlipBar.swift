@@ -7,6 +7,7 @@ import SwiftUI
   private let pageHUD = PageFlipHUD()
   private let barTransition = MenuBarSlideTransition()
   private let permissionGuide = PermissionGuideController()
+  private let batteryWidget = BatteryWidgetController()
   private var item: NSStatusItem!
   private var focusItem: NSStatusItem?
   private var wheel = WheelGate()
@@ -45,6 +46,14 @@ import SwiftUI
       self.settingsWindow.refreshTitle()
       self.updateStatusButton()
       self.updateFocusStatusItem()
+      self.batteryWidget.update(store: self.store)
+    }
+    store.batteryWidgetChanged = { [weak self] in
+      guard let self else { return }
+      self.batteryWidget.update(store: self.store)
+    }
+    batteryWidget.onPopoverClosed = { [weak self] in
+      self?.installScroll()
     }
     store.hudAppearanceChanged = { [weak self] in
       guard let self else { return }
@@ -74,6 +83,9 @@ import SwiftUI
     }
     store.openSettingsWindow = { [weak self] section in self?.showSettings(section) }
     store.ownStatusItemFrame = { [weak self] in self?.ownStatusItemQuartzFrame() }
+    store.batteryWidgetStatusItemFrame = { [weak self] in
+      self?.batteryWidget.statusItemQuartzFrame()
+    }
     store.cancelActiveTransition = { [weak self] in self?.barTransition.hideImmediate() }
     store.previewHUDAction = { [weak self] in
       guard let self else { return }
@@ -127,6 +139,7 @@ import SwiftUI
     store.start()
     updateStatusButton()
     updateFocusStatusItem()
+    batteryWidget.update(store: store)
     installScroll()
     if !store.trusted || !store.layout.hasConfiguredHiddenApps {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
@@ -278,6 +291,7 @@ import SwiftUI
     var relevantBundles = Set(stationaryKeys.map { ItemKey.bundle(from: $0) })
     relevantBundles.formUnion(layout.changingBundles(fromPage: fromPage, toPage: nextPage))
     let ownFrame = ownStatusItemQuartzFrame()
+    let batteryFrame = batteryWidget.statusItemQuartzFrame()
 
     let targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first
     let targetQuartzRect: CGRect? = {
@@ -309,7 +323,8 @@ import SwiftUI
         DispatchQueue.global(qos: .userInitiated).async {
           let frames = MenuAccess.liveFramesByItemKey(
             forBundles: capturedBundles,
-            ownFrame: ownFrame
+            ownFrame: ownFrame,
+            batteryFrame: batteryFrame
           )
           if once.claim() {
             continuation.resume(returning: frames)
@@ -478,6 +493,7 @@ import SwiftUI
     item.isVisible = !hideIcon
     if hideIcon {
       updateFocusStatusItem()
+      batteryWidget.update(store: store)
       return
     }
     guard let button = item.button else { return }
@@ -504,14 +520,18 @@ import SwiftUI
       enabled: store.enabled, active: isActive, hiddenCount: count,
       activePageIndex: store.activePageIndex, activePageName: store.activePageName)
     updateFocusStatusItem()
+    batteryWidget.update(store: store)
   }
 
   private func isPointInMenuBar(_ loc: NSPoint) -> Bool {
-    guard let screen = NSScreen.screens.first(where: { $0.frame.contains(loc) }) else {
+    guard let screen = NSScreen.screens.first(where: { screen in
+      let f = screen.frame
+      return loc.x >= f.minX && loc.x <= f.maxX && loc.y >= f.minY && loc.y <= f.maxY
+    }) else {
       return false
     }
     let band = max(screen.safeAreaInsets.top, NSStatusBar.system.thickness) + 6
-    return loc.y >= screen.frame.maxY - band
+    return loc.y >= screen.frame.maxY - band && loc.y <= screen.frame.maxY
   }
 
   private func syncSwapMonitor() {
@@ -599,14 +619,14 @@ import SwiftUI
   private func onWheel(_ event: NSEvent) {
     guard store.enabled && (store.canEnable || store.swapped) else { return }
     let loc = NSEvent.mouseLocation
-    guard let screen = NSScreen.screens.first(where: { $0.frame.contains(loc) })
-    else { return }
-    let f = screen.frame
-    let hit =
-      loc.x >= f.midX
-      && loc.y >= f.maxY - max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
+    guard let screen = NSScreen.screens.first(where: { screen in
+      let f = screen.frame
+      let height = max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
+      return loc.x >= f.midX && loc.x <= f.maxX
+        && loc.y >= f.maxY - height && loc.y <= f.maxY
+    }) else { return }
     let dy = Double(event.scrollingDeltaY)
-    guard hit, abs(dy) >= 0.8 else { return }
+    guard abs(dy) >= 0.8 else { return }
     let direction = dy < 0 ? 1 : -1
     let target: Int
     if !store.canEnable && store.swapped {
@@ -621,7 +641,7 @@ import SwiftUI
     }
     guard target != store.activePageIndex else { return }
     if wheel.accept(
-      time: event.timestamp, delta: dy, onBar: hit,
+      time: event.timestamp, delta: dy, onBar: true,
       momentum: !event.momentumPhase.isEmpty)
     {
       transitionToPage(target, on: screen, direction: direction, showHUD: true)
@@ -632,6 +652,7 @@ import SwiftUI
     permissionGuide.hideImmediate()
     barTransition.hideImmediate()
     pageHUD.hideImmediate()
+    batteryWidget.stop()
     swapIdle?.invalidate()
     swapIdle = nil
     if let swapMonitor {

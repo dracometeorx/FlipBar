@@ -82,6 +82,7 @@ enum SystemItemInfo {
   static func isSystemOrOwn(bundle: String) -> Bool {
     let lower = bundle.lowercased()
     return bundle == Layout.own
+      || bundle == Layout.batteryWidget
       || (lower.hasPrefix("com.apple.") && !Layout.manageableAppleBundles.contains(lower))
   }
 
@@ -118,6 +119,9 @@ enum SystemItemInfo {
   ) -> (name: String, symbol: String) {
     if bundle == Layout.own {
       return ("FlipBar", "chevron.down")
+    }
+    if bundle == Layout.batteryWidget {
+      return (L10n.tr("battery.layout.name"), "battery.100")
     }
     if bundle == "com.apple.TextInputMenuAgent" {
       return (L10n.tr("sys.textInput"), "character.textbox")
@@ -269,6 +273,8 @@ struct LayoutSnapshot: Codable, Equatable {
   var alwaysVisibleItemOrder: [String]
   var ownIconPlacement: OwnIconPlacement = .alwaysVisible
   var ownIconHiddenIndex: Int?
+  var batteryWidgetPlacement: OwnIconPlacement = .alwaysVisible
+  var batteryWidgetHiddenIndex: Int?
 
   init(
     alwaysVisible: [String],
@@ -276,7 +282,9 @@ struct LayoutSnapshot: Codable, Equatable {
     alwaysHidden: [String],
     alwaysVisibleItemOrder: [String] = [],
     ownIconPlacement: OwnIconPlacement = .alwaysVisible,
-    ownIconHiddenIndex: Int? = nil
+    ownIconHiddenIndex: Int? = nil,
+    batteryWidgetPlacement: OwnIconPlacement = .alwaysVisible,
+    batteryWidgetHiddenIndex: Int? = nil
   ) {
     self.alwaysVisible = alwaysVisible
     self.pages = pages
@@ -284,10 +292,13 @@ struct LayoutSnapshot: Codable, Equatable {
     self.alwaysVisibleItemOrder = alwaysVisibleItemOrder
     self.ownIconPlacement = ownIconPlacement
     self.ownIconHiddenIndex = ownIconHiddenIndex
+    self.batteryWidgetPlacement = batteryWidgetPlacement
+    self.batteryWidgetHiddenIndex = batteryWidgetHiddenIndex
   }
 
   private enum CodingKeys: String, CodingKey {
     case alwaysVisible, pages, alwaysHidden, alwaysVisibleItemOrder, ownIconPlacement, ownIconHiddenIndex
+    case batteryWidgetPlacement, batteryWidgetHiddenIndex
   }
 
   init(from decoder: Decoder) throws {
@@ -300,11 +311,15 @@ struct LayoutSnapshot: Codable, Equatable {
     ownIconPlacement =
       try container.decodeIfPresent(OwnIconPlacement.self, forKey: .ownIconPlacement) ?? .alwaysVisible
     ownIconHiddenIndex = try container.decodeIfPresent(Int.self, forKey: .ownIconHiddenIndex)
+    batteryWidgetPlacement =
+      try container.decodeIfPresent(OwnIconPlacement.self, forKey: .batteryWidgetPlacement) ?? .alwaysVisible
+    batteryWidgetHiddenIndex = try container.decodeIfPresent(Int.self, forKey: .batteryWidgetHiddenIndex)
   }
 }
 
 struct Layout: Equatable {
   static let own = "org.flipbar.FlipBar"
+  static let batteryWidget = "org.flipbar.FlipBar.battery"
   static let manageableAppleBundles: Set<String> = ["com.apple.weather.menu"]
 
   private(set) var alwaysVisible: [String] = []
@@ -314,9 +329,10 @@ struct Layout: Equatable {
     MenuPage(id: "page-2", name: L10n.tr("page.numbered", 2), apps: []),
   ]
   private(set) var ownIconPlacement: OwnIconPlacement = .alwaysVisible
+  private(set) var batteryWidgetPlacement: OwnIconPlacement = .alwaysVisible
   // The hidden strip is ordered by bundle. Keep FlipBar out of the visibility policy's app lists.
   private var hiddenOrder: [String] = []
-  var alwaysHidden: [String] { hiddenOrder.filter { $0 != Self.own } }
+  var alwaysHidden: [String] { hiddenOrder.filter { $0 != Self.own && $0 != Self.batteryWidget } }
 
   // Compatibility view: apps placed in secondary pages (Page 2+).
   var order: [String] {
@@ -338,7 +354,9 @@ struct Layout: Equatable {
       alwaysHidden: alwaysHidden,
       alwaysVisibleItemOrder: alwaysVisibleItemOrder,
       ownIconPlacement: ownIconPlacement,
-      ownIconHiddenIndex: hiddenOrder.firstIndex(of: Self.own)
+      ownIconHiddenIndex: hiddenOrder.firstIndex(of: Self.own),
+      batteryWidgetPlacement: batteryWidgetPlacement,
+      batteryWidgetHiddenIndex: hiddenOrder.firstIndex(of: Self.batteryWidget)
     )
   }
 
@@ -393,6 +411,12 @@ struct Layout: Equatable {
       hiddenOrder.insert(Self.own, at: index)
     }
     setOwnIconPlacement(snapshot.ownIconPlacement)
+    if snapshot.batteryWidgetPlacement == .alwaysHidden, let index = snapshot.batteryWidgetHiddenIndex,
+      hiddenOrder.indices.contains(index)
+    {
+      hiddenOrder.insert(Self.batteryWidget, at: index)
+    }
+    setBatteryWidgetPlacement(snapshot.batteryWidgetPlacement)
   }
 
   static func eligible(_ id: String) -> Bool {
@@ -437,8 +461,38 @@ struct Layout: Equatable {
     }
   }
 
+  func batteryWidgetBucket() -> IconBucket {
+    switch batteryWidgetPlacement {
+    case .alwaysVisible: return .alwaysVisible
+    case .alwaysHidden: return .alwaysHidden
+    case .page(let id):
+      guard let index = pages.firstIndex(where: { $0.id == id }) else { return .alwaysVisible }
+      return .page(index)
+    }
+  }
+
+  mutating func setBatteryWidgetPlacement(_ placement: OwnIconPlacement) {
+    if case .page(let id) = placement, !pages.contains(where: { $0.id == id }) {
+      batteryWidgetPlacement = .alwaysVisible
+    } else {
+      batteryWidgetPlacement = placement
+    }
+    if batteryWidgetPlacement != .alwaysVisible {
+      alwaysVisibleItemOrder.removeAll { $0 == Self.batteryWidget }
+      for i in pages.indices where batteryWidgetPlacement != .page(pages[i].id) {
+        pages[i].itemOrder.removeAll { $0 == Self.batteryWidget }
+      }
+    }
+    if batteryWidgetPlacement != .alwaysHidden {
+      hiddenOrder.removeAll { $0 == Self.batteryWidget }
+    } else if !hiddenOrder.contains(Self.batteryWidget) {
+      hiddenOrder.append(Self.batteryWidget)
+    }
+  }
+
   func bucket(of id: String) -> IconBucket {
     if id == Self.own { return ownIconBucket() }
+    if id == Self.batteryWidget { return batteryWidgetBucket() }
     if alwaysVisible.contains(id) { return .alwaysVisible }
     if alwaysHidden.contains(id) { return .alwaysHidden }
     for (idx, page) in pages.enumerated() where page.apps.contains(id) {
@@ -489,6 +543,7 @@ struct Layout: Equatable {
   func isPinnedKey(_ key: String) -> Bool {
     let b = ItemKey.bundle(from: key)
     if b == Self.own { return ownIconPlacement == .alwaysVisible }
+    if b == Self.batteryWidget { return batteryWidgetPlacement == .alwaysVisible }
     return alwaysVisible.contains(b) || SystemItemInfo.isSystemOrOwn(bundle: b)
   }
 
@@ -531,6 +586,11 @@ struct Layout: Equatable {
       ownIconPlacement != .alwaysVisible || bucket == .alwaysHidden
     {
       setOwnIconPlacement(ownIconPlacement(for: bucket))
+    }
+    if keys.contains(Self.batteryWidget), bucket != batteryWidgetBucket(),
+      batteryWidgetPlacement != .alwaysVisible || bucket == .alwaysHidden
+    {
+      setBatteryWidgetPlacement(ownIconPlacement(for: bucket))
     }
     var seen = Set<String>()
     switch bucket {
@@ -629,12 +689,18 @@ struct Layout: Equatable {
       let bucketApps = alwaysVisible
       let liveSystemItems = liveItems.filter {
         if $0.bundle == Self.own { return ownIconPlacement == .alwaysVisible }
+        if $0.bundle == Self.batteryWidget { return batteryWidgetPlacement == .alwaysVisible }
         return $0.isSystem || SystemItemInfo.isSystemOrOwn(key: $0.key)
       }
       let bucketAppSet = Set(bucketApps)
       var liveByBundle: [String: [ItemDescriptor]] = [:]
       var liveKeySet = Set(liveSystemItems.map(\.key))
       if ownIconPlacement == .alwaysVisible { liveKeySet.insert(Self.own) }
+      if batteryWidgetPlacement == .alwaysVisible
+        && liveItems.contains(where: { $0.bundle == Self.batteryWidget })
+      {
+        liveKeySet.insert(Self.batteryWidget)
+      }
       for item in liveItems where bucketAppSet.contains(item.bundle) {
         liveByBundle[item.bundle, default: []].append(item)
         liveKeySet.insert(item.key)
@@ -728,6 +794,7 @@ struct Layout: Equatable {
       let pinnedKeySet = Set(pinnedOrder)
       var pageApps = pages[idx].apps
       if ownIconPlacement == .page(pages[idx].id) { pageApps.append(Self.own) }
+      if batteryWidgetPlacement == .page(pages[idx].id) { pageApps.append(Self.batteryWidget) }
       let pageAppSet = Set(pageApps)
       if pageApps.isEmpty && pinnedOrder.isEmpty { return [] }
 
@@ -880,7 +947,7 @@ struct Layout: Equatable {
 
   func canDrop(_ key: String, from source: IconBucket?, into target: IconBucket) -> Bool {
     if case .page(let index) = target, !pages.indices.contains(index) { return false }
-    if key == Self.own { return true }
+    if key == Self.own || key == Self.batteryWidget { return true }
     if SystemItemInfo.isSystemOrOwn(key: key) {
       return target != .alwaysHidden && (source ?? .alwaysVisible) == target
     }
@@ -901,7 +968,10 @@ struct Layout: Equatable {
     guard canDrop(draggedKey, from: sourceStrip, into: targetBucket) else { return }
     let draggedBundle = ItemKey.bundle(from: draggedKey)
     let sourceBucket = bucket(of: draggedBundle)
-    let isSystem = draggedKey != Self.own && SystemItemInfo.isSystemOrOwn(key: draggedKey)
+    let isSystem =
+      draggedKey != Self.own
+      && draggedKey != Self.batteryWidget
+      && SystemItemInfo.isSystemOrOwn(key: draggedKey)
     if targetBucket == .page(0) || (!isSystem && sourceBucket == .page(0)) {
       includeUnassignedApps(liveItems)
     }
@@ -933,6 +1003,8 @@ struct Layout: Equatable {
 
     if draggedKey == Self.own {
       setOwnIconPlacement(ownIconPlacement(for: targetBucket))
+    } else if draggedKey == Self.batteryWidget {
+      setBatteryWidgetPlacement(ownIconPlacement(for: targetBucket))
     } else if sourceBucket != targetBucket {
       assign(draggedBundle, to: targetBucket)
     }
@@ -971,6 +1043,9 @@ struct Layout: Equatable {
     let fallbackIndex = index == 0 ? 1 : 0
     if ownIconPlacement == .page(pages[index].id) {
       setOwnIconPlacement(.page(pages[fallbackIndex].id))
+    }
+    if batteryWidgetPlacement == .page(pages[index].id) {
+      setBatteryWidgetPlacement(.page(pages[fallbackIndex].id))
     }
     for id in orphaned where !pages[fallbackIndex].apps.contains(id) {
       pages[fallbackIndex].apps.append(id)
@@ -1040,6 +1115,7 @@ struct Layout: Equatable {
 
   func hasAnyHiddenApps(running: Set<String>, detected: Set<String>) -> Bool {
     if case .page(let index) = ownIconBucket(), index > 0 { return true }
+    if case .page(let index) = batteryWidgetBucket(), index > 0 { return true }
     let tucked = Set(pages.dropFirst().flatMap(\.apps)).union(alwaysHidden)
     return !running.intersection(tucked).isEmpty
   }
@@ -1050,6 +1126,11 @@ struct Layout: Equatable {
     var bundles = Set(pages[oldIdx].apps).union(pages[newIdx].apps)
     if ownIconPlacement == .page(pages[oldIdx].id) || ownIconPlacement == .page(pages[newIdx].id) {
       bundles.insert(Self.own)
+    }
+    if batteryWidgetPlacement == .page(pages[oldIdx].id)
+      || batteryWidgetPlacement == .page(pages[newIdx].id)
+    {
+      bundles.insert(Self.batteryWidget)
     }
     if oldIdx == 0 || newIdx == 0 {
       bundles.formUnion(Self.manageableAppleBundles.filter { !isExplicitlyAssigned($0) })
@@ -1109,7 +1190,9 @@ struct Layout: Equatable {
   }
 
   private func isNavigable(_ index: Int, running: Set<String>) -> Bool {
-    index == 0 || ownIconPlacement == .page(pages[index].id)
+    index == 0
+      || ownIconPlacement == .page(pages[index].id)
+      || batteryWidgetPlacement == .page(pages[index].id)
       || !running.isDisjoint(with: pages[index].apps)
   }
 
