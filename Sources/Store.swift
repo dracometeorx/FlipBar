@@ -10,6 +10,7 @@ import SwiftUI
   private var pending = false
   private var usedIDs = Set<String>()
   private var lastScannedRunningIDs = Set<String>()
+  private var knownBundles = Set<String>()
   private var timer: Timer?
   private var focusTimer: Timer?
   private var refreshWork: DispatchWorkItem?
@@ -26,13 +27,20 @@ import SwiftUI
   @Published var screenCaptureGranted = MenuBarSlideTransition.screenCaptureGranted()
   @Published var focusInfo: FocusInfo = .inactive
   @Published var fullDiskAccessGranted: Bool = false
-  @Published var focusDetectionTier: String = "未授权"
+  @Published var focusDetectionTier: String = L10n.tr("focus.tier.none")
   @Published var scanning = false
   @Published var conflict: String?
   @Published var message: String?
   @Published var enabled = UserDefaults.standard.bool(forKey: "enabled")
   @Published var scroll = UserDefaults.standard.object(forKey: "scroll") as? Bool ?? true
   @Published var swapAutoReturnSeconds: Int
+  @Published var newAppPolicy: NewAppPolicy =
+    NewAppPolicy(rawValue: UserDefaults.standard.string(forKey: "newAppPolicy") ?? "")
+    ?? .keepOnPage1
+  @Published var loginItemStatus: LoginItemStatus = LoginItemManager.currentStatus()
+  var launchAtLogin: Bool {
+    loginItemStatus == .enabled || loginItemStatus == .requiresApproval
+  }
   @Published var settingsSection: SettingsSection = .general
   @Published var settingsSearchText: String = ""
   @Published var selectedBucket: IconBucket = .page(1)
@@ -48,14 +56,22 @@ import SwiftUI
   @Published var active = false
   @Published var activePageIndex = 0
   @Published var appearance: AppearanceConfig
+  @Published var hudPlacements: [String: DisplayHUDPlacement]
+  @Published var language: AppLanguage
+  @Published var isRepositioningHUD = false
 
   var changeWheel: () -> Void = {}
   var appearanceChanged: () -> Void = {}
   var focusChanged: () -> Void = {}
   var swapStateChanged: () -> Void = {}
+  var languageChanged: () -> Void = {}
   var openSettingsWindow: (SettingsSection) -> Void = { _ in }
   var ownStatusItemFrame: () -> CGRect? = { nil }
   var cancelActiveTransition: () -> Void = {}
+  var previewHUDAction: () -> Void = {}
+  var setRepositionHUDAction: (Bool) -> Void = { _ in }
+  var openPermissionGuideAction: (PermissionGuideKind) -> Void = { _ in }
+  var dismissPermissionGuideAction: () -> Void = {}
 
   var swapped: Bool { activePageIndex > 0 }
   var shouldHideOwnStatusItem: Bool {
@@ -69,12 +85,16 @@ import SwiftUI
     }
   }
   var activePageName: String {
-    guard layout.pages.indices.contains(activePageIndex) else { return "第 1 页" }
+    guard layout.pages.indices.contains(activePageIndex) else { return L10n.tr("page.numbered", 1) }
     return layout.pages[activePageIndex].name
   }
 
   init() {
     let d = UserDefaults.standard
+    let savedLang = AppLanguage(rawValue: d.string(forKey: "appLanguage") ?? "") ?? .system
+    language = savedLang
+    L10n.current = L10n.resolve(savedLang)
+    focusDetectionTier = L10n.tr("focus.tier.none")
     let snapshot = d.data(forKey: "layoutV2").flatMap {
       try? JSONDecoder().decode(LayoutSnapshot.self, from: $0)
     }
@@ -98,16 +118,39 @@ import SwiftUI
     let animateTransitions = d.object(forKey: "animateTransitions") as? Bool ?? true
     let showFocusProxy = d.object(forKey: "showFocusProxy") as? Bool ?? true
     let hideMenuBarIcon = initialLayout.ownIconPlacement == .alwaysHidden
+    let hudTheme = HUDTheme(rawValue: d.string(forKey: "hudTheme") ?? "") ?? .system
+    let hudTintIntensity =
+      d.object(forKey: "hudTintIntensity") != nil
+      ? HUDStyleMath.clampedTint(d.double(forKey: "hudTintIntensity")) : 0.25
+    let hudTintColor = HUDTintColor(rawValue: d.string(forKey: "hudTintColor") ?? "") ?? .accent
+    let hudIndicatorStyle =
+      HUDIndicatorStyle(rawValue: d.string(forKey: "hudIndicatorStyle") ?? "") ?? .dotsAndTitle
+    let hapticFeedback = d.object(forKey: "hapticFeedback") as? Bool ?? true
+    let dockGlowEnabled = d.object(forKey: "dockGlowEnabled") as? Bool ?? true
+    let dockGlowColor = HUDTintColor(rawValue: d.string(forKey: "dockGlowColor") ?? "") ?? .violet
+    hudPlacements =
+      d.data(forKey: "hudDisplayPlacementsV1").flatMap {
+        try? JSONDecoder().decode([String: DisplayHUDPlacement].self, from: $0)
+      } ?? [:]
     appearance = AppearanceConfig(
       menuBarIcon: menuBarIcon,
       showCountBadge: showCountBadge,
       animateTransitions: animateTransitions,
       showFocusProxy: showFocusProxy,
-      hideMenuBarIcon: hideMenuBarIcon
+      hideMenuBarIcon: hideMenuBarIcon,
+      hudTheme: hudTheme,
+      hudTintIntensity: hudTintIntensity,
+      hudTintColor: hudTintColor,
+      hudIndicatorStyle: hudIndicatorStyle,
+      hapticFeedback: hapticFeedback,
+      dockGlowEnabled: dockGlowEnabled,
+      dockGlowColor: dockGlowColor
     )
     if migrateHidden { save() }
     d.set(hideMenuBarIcon, forKey: "hideMenuBarIcon")
     d.set(true, forKey: "ownIconPlacementMigrated")
+    knownBundles = Set(d.stringArray(forKey: "knownMenuBarBundles") ?? [])
+      .union(initialLayout.allExplicitIDs())
   }
 
   func openSettings(_ section: SettingsSection = .general) {
@@ -188,9 +231,9 @@ import SwiftUI
       && layout.hasAnyHiddenApps(running: runningIDs(), detected: Set(entries.map(\.bundle)))
   }
   var caution: String? {
-    if let conflict { return "先退出 \(conflict)，避免两个工具同时调整菜单栏。" }
-    if !installed { return "预览模式。请退出并把 FlipBar 移到「应用程序」后再开启收纳。" }
-    if !supported { return "系统不支持收纳，仅提供菜单快捷入口。" }
+    if let conflict { return L10n.tr("store.caution.conflict", conflict) }
+    if !installed { return L10n.tr("store.caution.notInstalled") }
+    if !supported { return L10n.tr("store.caution.unsupported") }
     return nil
   }
 
@@ -237,10 +280,12 @@ import SwiftUI
         }
       }
     }
+    refreshLoginItemStatus()
     refresh()
   }
 
   @objc private func appDidBecomeActive() {
+    refreshLoginItemStatus()
     refreshFocus()
   }
 
@@ -303,6 +348,7 @@ import SwiftUI
   func refresh() {
     trusted = MenuAccess.trusted()
     screenCaptureGranted = MenuBarSlideTransition.screenCaptureGranted()
+    refreshLoginItemStatus()
     conflict = manager()
     if !trusted || conflict != nil {
       cancelActiveTransition()
@@ -368,6 +414,27 @@ import SwiftUI
       }
       if self.entries != result { self.entries = result }
       if self.systemEntries != sysResult { self.systemEntries = sysResult }
+      let discoveredBundles = result.map(\.bundle)
+      if !self.defaults.bool(forKey: "knownMenuBarBundlesSeeded") {
+        let seeded = self.layout.allExplicitIDs().union(
+          discoveredBundles.filter { Layout.isAutoManagedNewApp($0) })
+        self.knownBundles.formUnion(seeded)
+        self.saveKnownBundles()
+        self.defaults.set(true, forKey: "knownMenuBarBundlesSeeded")
+      } else {
+        let previousKnownCount = self.knownBundles.count
+        let newlyAssigned = self.layout.ingestDiscoveredBundles(
+          discoveredBundles,
+          knownBundles: &self.knownBundles,
+          policy: self.newAppPolicy
+        )
+        if self.knownBundles.count != previousKnownCount {
+          self.saveKnownBundles()
+        }
+        if !newlyAssigned.isEmpty {
+          self.save()
+        }
+      }
       if !self.reordering {
         self.updateVisibility()
       }
@@ -420,11 +487,64 @@ import SwiftUI
     defaults.set(layout.order, forKey: "order")
   }
 
+  private func saveKnownBundles() {
+    defaults.set(Array(knownBundles).sorted(), forKey: "knownMenuBarBundles")
+  }
+
+  private func recordKnownBundle(_ id: String) {
+    guard Layout.isAutoManagedNewApp(id) else { return }
+    if knownBundles.insert(id).inserted {
+      saveKnownBundles()
+    }
+  }
+
+  func setNewAppPolicy(_ policy: NewAppPolicy) {
+    newAppPolicy = policy
+    defaults.set(policy.rawValue, forKey: "newAppPolicy")
+  }
+
+  func setLanguage(_ newLanguage: AppLanguage) {
+    guard language != newLanguage else { return }
+    language = newLanguage
+    defaults.set(newLanguage.rawValue, forKey: "appLanguage")
+    L10n.current = L10n.resolve(newLanguage)
+    focusDetectionTier =
+      fullDiskAccessGranted
+      ? L10n.tr("focus.tier.fda")
+      : (focusInfo.isActive ? L10n.tr("focus.tier.ax") : L10n.tr("focus.tier.none"))
+    languageChanged()
+    appearanceChanged()
+    focusChanged()
+    objectWillChange.send()
+  }
+
+  func refreshLoginItemStatus() {
+    let updated = LoginItemManager.currentStatus()
+    if loginItemStatus != updated {
+      loginItemStatus = updated
+    }
+  }
+
+  func setLaunchAtLogin(_ enabled: Bool) {
+    let result = LoginItemManager.setEnabled(enabled)
+    loginItemStatus = result.status
+    if let err = result.errorMessage {
+      message = L10n.tr("store.error.loginItem", err)
+    } else if message?.hasPrefix(L10n.tr("store.error.loginItemPrefix")) == true {
+      message = nil
+    }
+  }
+
+  func openLoginItemsSettings() {
+    LoginItemManager.openLoginItemsSettings()
+  }
+
   func assign(_ id: String, to bucket: IconBucket) {
     if id == Layout.own {
       setOwnIconPlacement(layout.ownIconPlacement(for: bucket))
       return
     }
+    recordKnownBundle(id)
     layout.assign(id, to: bucket)
     save()
     stickyAllowed.remove(id)
@@ -437,6 +557,7 @@ import SwiftUI
   }
 
   func toggle(_ id: String) {
+    recordKnownBundle(id)
     layout.toggle(id)
     save()
     stickyAllowed.subtract(layout.order)
@@ -577,6 +698,7 @@ import SwiftUI
       saveOwnIconPlacement()
       return true
     }
+    recordKnownBundle(ItemKey.bundle(from: draggedKey))
     save()
     if !layout.hasAnyHiddenApps(running: runningIDs(), detected: Set(entries.map(\.bundle))) {
       if enabled { setEnabled(false) }
@@ -600,13 +722,13 @@ import SwiftUI
     }
     layout.setItemOrder(mergedKeys, for: bucket)
     save()
-    reorderMessage = "已读取当前菜单栏的从左到右顺序。"
+    reorderMessage = L10n.tr("store.reorder.readCurrent")
   }
 
   func syncCurrentMenuBarOrder() {
     guard trusted, !reordering else { return }
     reordering = true
-    reorderMessage = "正在读取全部页面当前菜单栏顺序…"
+    reorderMessage = L10n.tr("store.reorder.readingAll")
 
     Task { @MainActor [weak self] in
       guard let self else { return }
@@ -649,7 +771,7 @@ import SwiftUI
           if !restored.thirdParty.isEmpty { self.entries = restored.thirdParty }
           if !restored.system.isEmpty { self.systemEntries = restored.system }
         }
-        self.reorderMessage = "已读取全部 \(syncedPages) 个页面的当前菜单栏顺序。"
+        self.reorderMessage = L10n.tr("store.reorder.readAllDone", syncedPages)
       } else {
         let fresh = await self.scanEntriesAndSystemNow()
         if !fresh.thirdParty.isEmpty { self.entries = fresh.thirdParty }
@@ -658,7 +780,7 @@ import SwiftUI
         for idx in self.layout.pages.indices {
           self.syncOrderFromMenuBar(for: .page(idx))
         }
-        self.reorderMessage = "已读取全部 \(self.layout.pages.count) 个页面的当前菜单栏顺序。"
+        self.reorderMessage = L10n.tr("store.reorder.readAllDone", self.layout.pages.count)
       }
     }
   }
@@ -810,6 +932,83 @@ import SwiftUI
     focusChanged()
   }
 
+  func setHUDTheme(_ theme: HUDTheme) {
+    appearance.hudTheme = theme
+    defaults.set(theme.rawValue, forKey: "hudTheme")
+  }
+
+  func setHUDTintIntensity(_ value: Double) {
+    let clamped = HUDStyleMath.clampedTint(value)
+    appearance.hudTintIntensity = clamped
+    defaults.set(clamped, forKey: "hudTintIntensity")
+  }
+
+  func setHUDTintColor(_ color: HUDTintColor) {
+    appearance.hudTintColor = color
+    defaults.set(color.rawValue, forKey: "hudTintColor")
+  }
+
+  func setHUDIndicatorStyle(_ style: HUDIndicatorStyle) {
+    appearance.hudIndicatorStyle = style
+    defaults.set(style.rawValue, forKey: "hudIndicatorStyle")
+  }
+
+  func setHapticFeedback(_ value: Bool) {
+    appearance.hapticFeedback = value
+    defaults.set(value, forKey: "hapticFeedback")
+  }
+
+  func setDockGlowEnabled(_ value: Bool) {
+    appearance.dockGlowEnabled = value
+    defaults.set(value, forKey: "dockGlowEnabled")
+  }
+
+  func setDockGlowColor(_ color: HUDTintColor) {
+    appearance.dockGlowColor = color
+    defaults.set(color.rawValue, forKey: "dockGlowColor")
+  }
+
+  func previewHUD() {
+    if isRepositioningHUD {
+      setRepositioningHUD(false)
+    }
+    previewHUDAction()
+  }
+
+  private func saveHUDPlacements() {
+    if let data = try? JSONEncoder().encode(hudPlacements) {
+      defaults.set(data, forKey: "hudDisplayPlacementsV1")
+    }
+  }
+
+  func saveHUDPlacement(_ placement: DisplayHUDPlacement, for displayKey: String) {
+    hudPlacements[displayKey] = placement
+    saveHUDPlacements()
+  }
+
+  func resetHUDPlacement(for displayKey: String) {
+    hudPlacements.removeValue(forKey: displayKey)
+    saveHUDPlacements()
+    if isRepositioningHUD {
+      setRepositionHUDAction(true)
+    }
+  }
+
+  func resetAllHUDPlacements() {
+    hudPlacements.removeAll()
+    saveHUDPlacements()
+    if isRepositioningHUD {
+      setRepositionHUDAction(true)
+    }
+  }
+
+  func setRepositioningHUD(_ enabled: Bool) {
+    if isRepositioningHUD != enabled {
+      isRepositioningHUD = enabled
+    }
+    setRepositionHUDAction(enabled)
+  }
+
   func setScroll(_ value: Bool) {
     scroll = value
     defaults.set(value, forKey: "scroll")
@@ -938,18 +1137,18 @@ import SwiftUI
         self.appearanceChanged()
         self.focusChanged()
       } else {
-        self.failed("系统拒绝了收纳请求，已解除隐藏。")
+        self.failed(L10n.tr("store.error.rejected"))
       }
       onSettled?()
     }
     if !sent {
-      failed("收纳接口不可用，已恢复显示。")
+      failed(L10n.tr("store.error.unavailable"))
       onSettled?()
       return
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
       guard let self, self.pending, self.revision == ticket else { return }
-      self.failed("系统响应超时，已恢复显示。")
+      self.failed(L10n.tr("store.error.timeout"))
     }
   }
 
@@ -961,7 +1160,7 @@ import SwiftUI
     }
     let pageName = layout.pages[pageIndex].name
     reordering = true
-    reorderMessage = "正在应用「\(pageName)」排序…"
+    reorderMessage = L10n.tr("store.reorder.applying", pageName)
     let savedCursor = MenuBarReorderer.currentCursorLocation()
 
     Task { @MainActor [weak self] in
@@ -1023,11 +1222,11 @@ import SwiftUI
       }
 
       if stuck {
-        self.reorderMessage = "「\(pageName)」已移动 \(movesDone) 次，部分图标未响应拖动（可手动 ⌘ + 拖动微调）。"
+        self.reorderMessage = L10n.tr("store.reorder.stuck", pageName, movesDone)
       } else if movesDone == 0 {
-        self.reorderMessage = "「\(pageName)」当前菜单栏顺序已与设置一致。"
+        self.reorderMessage = L10n.tr("store.reorder.unchanged", pageName)
       } else {
-        self.reorderMessage = "「\(pageName)」排序已应用（移动 \(movesDone) 次）。"
+        self.reorderMessage = L10n.tr("store.reorder.done", pageName, movesDone)
       }
       self.refresh()
     }
@@ -1047,6 +1246,21 @@ import SwiftUI
         _ = MenuAccess.openFocusSettings()
       }
     }
+  }
+
+  var nextUngrantedPermissionKind: PermissionGuideKind {
+    if !trusted { return .accessibility }
+    if !screenCaptureGranted { return .screenRecording }
+    if !fullDiskAccessGranted { return .fullDiskAccess }
+    return .accessibility
+  }
+
+  func openPermissionGuide(_ kind: PermissionGuideKind) {
+    openPermissionGuideAction(kind)
+  }
+
+  func dismissPermissionGuide() {
+    dismissPermissionGuideAction()
   }
 
   func openFocusSettings() {

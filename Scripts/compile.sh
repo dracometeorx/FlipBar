@@ -6,7 +6,7 @@ mkdir -p .build "$cache"
 xcrun clang -fobjc-arc -Wall -fmodules-cache-path="$cache" -mmacosx-version-min=27.0 -c Sources/Visibility.m -o .build/Visibility.o
 args=(-swift-version 5 -module-cache-path "$cache" -target arm64-apple-macosx27.0 -import-objc-header Sources/Visibility.h .build/Visibility.o)
 if [[ "${1:-}" == test ]]; then
-    xcrun swiftc "${args[@]}" Sources/Policy.swift Sources/Appearance.swift Tests/Tests.swift -o .build/tests
+    xcrun swiftc "${args[@]}" Sources/Localization.swift Sources/Policy.swift Sources/Appearance.swift Tests/Tests.swift -o .build/tests
     .build/tests
     exit 0
 fi
@@ -20,7 +20,9 @@ resolve_sign_identity() {
     printf '%s' "$SIGN_IDENTITY"
     return
   fi
-  if /usr/bin/security find-identity -p codesigning 2>/dev/null | grep -Fq '"FlipBar Dev"'; then
+  local identities
+  identities="$(/usr/bin/security find-identity -p codesigning 2>/dev/null || true)"
+  if [[ "$identities" == *'"FlipBar Dev"'* ]]; then
     printf '%s' "FlipBar Dev"
     return
   fi

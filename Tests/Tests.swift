@@ -1436,6 +1436,249 @@ import Foundation
       riLegacy.isActive && riLegacy.modeName == "Reduce Interruptions"
         && riLegacy.symbolName == "apple.intelligence")
 
+    // NewAppPolicy & Layout.ingestDiscoveredBundles tests
+    check(NewAppPolicy.keepOnPage1.targetBucket == .page(0))
+    check(NewAppPolicy.putOnPage2.targetBucket == .page(1))
+    check(NewAppPolicy.alwaysHidden.targetBucket == .alwaysHidden)
+    check(Layout.isAutoManagedNewApp("com.example.tool"))
+    check(!Layout.isAutoManagedNewApp("com.apple.weather.menu"))
+    check(!Layout.isAutoManagedNewApp("com.apple.controlcenter"))
+    check(!Layout.isAutoManagedNewApp(Layout.own))
+
+    var ingestLayout = Layout(["existing.p2"])
+    ingestLayout.assign("existing.pinned", to: .alwaysVisible)
+    var known: Set<String> = ["existing.known"]
+
+    // keepOnPage1 records known bundles without assigning them to page 2 / hidden
+    let addedP1 = ingestLayout.ingestDiscoveredBundles(
+      ["existing.known", "existing.p2", "existing.pinned", "new.p1", "com.apple.weather.menu"],
+      knownBundles: &known,
+      policy: .keepOnPage1
+    )
+    check(addedP1.isEmpty)
+    check(known.contains("new.p1"))
+    check(known.contains("existing.p2"))
+    check(known.contains("existing.pinned"))
+    check(!known.contains("com.apple.weather.menu"))
+    check(!ingestLayout.isExplicitlyAssigned("new.p1"))
+
+    // putOnPage2 assigns truly new apps to page 2, never touching known/explicit/Apple apps
+    let addedP2 = ingestLayout.ingestDiscoveredBundles(
+      ["existing.known", "new.p1", "new.p2", "new.p2", "com.apple.weather.menu"],
+      knownBundles: &known,
+      policy: .putOnPage2
+    )
+    check(addedP2 == ["new.p2"])
+    check(ingestLayout.bucket(of: "new.p2") == .page(1))
+    check(ingestLayout.bucket(of: "existing.pinned") == .alwaysVisible)
+    check(ingestLayout.bucket(of: "existing.p2") == .page(1))
+    check(!ingestLayout.isExplicitlyAssigned("new.p1"))
+
+    // alwaysHidden assigns truly new apps to alwaysHidden bucket
+    let addedHidden = ingestLayout.ingestDiscoveredBundles(
+      ["new.hidden", "new.p2"],
+      knownBundles: &known,
+      policy: .alwaysHidden
+    )
+    check(addedHidden == ["new.hidden"])
+    check(ingestLayout.bucket(of: "new.hidden") == .alwaysHidden)
+    check(ingestLayout.bucket(of: "new.p2") == .page(1))
+
+    // HUD styles & math tests
+    check(HUDTheme.allCases.count == 5)
+    check(HUDTintColor.allCases.count == 6)
+    check(HUDIndicatorStyle.allCases.count == 3)
+    check(HUDTintColor.accent.rgb == nil)
+    check(HUDTintColor.violet.rgb != nil)
+    check(HUDStyleMath.clampedTint(-0.5) == 0.0)
+    check(HUDStyleMath.clampedTint(0.42) == 0.42)
+    check(HUDStyleMath.clampedTint(1.8) == 1.0)
+    check(HUDStyleMath.needsReadabilityWarning(theme: .liquidGlass, tint: 0.05))
+    check(!HUDStyleMath.needsReadabilityWarning(theme: .liquidGlass, tint: 0.20))
+    check(!HUDStyleMath.needsReadabilityWarning(theme: .graphite, tint: 0.0))
+
+    // Display placement & snapping math tests
+    let primaryScreen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let hudSize = CGSize(width: 120, height: 26)
+    let usable = HUDPlacementMath.usableBounds(
+      screenFrame: primaryScreen, menuBarHeight: 24, hudSize: hudSize)
+    check(usable.minX == 12 && usable.maxX == 1308)
+    check(usable.minY == 12 && usable.maxY == 844)
+
+    let defOrig = HUDPlacementMath.defaultOrigin(
+      screenFrame: primaryScreen, menuBarHeight: 24, auxTopRightMidX: 1200, hudSize: hudSize)
+    check(defOrig.x == 1140 && defOrig.y == 844)
+
+    // Clamping outside screen
+    let clampedLow = HUDPlacementMath.evaluateDrag(
+      rawOrigin: CGPoint(x: -100, y: -50),
+      screenFrame: primaryScreen,
+      menuBarHeight: 24,
+      hudSize: hudSize
+    )
+    check(clampedLow.origin.x == usable.minX && clampedLow.origin.y == usable.minY)
+    check(clampedLow.dockedEdge == .bottom || clampedLow.dockedEdge == .left)
+
+    // Center X/Y snap
+    let centered = HUDPlacementMath.evaluateDrag(
+      rawOrigin: CGPoint(x: usable.midX + 6, y: usable.midY - 8),
+      screenFrame: primaryScreen,
+      menuBarHeight: 24,
+      hudSize: hudSize
+    )
+    check(centered.alignedCenterX && centered.alignedCenterY)
+    check(centered.dockedEdge == .none)
+    check(centered.origin.x == usable.midX.rounded() && centered.origin.y == usable.midY.rounded())
+
+    // Edge dock snaps (top / bottom / left / right)
+    let snapTop = HUDPlacementMath.evaluateDrag(
+      rawOrigin: CGPoint(x: 500, y: usable.maxY - 12),
+      screenFrame: primaryScreen,
+      menuBarHeight: 24,
+      hudSize: hudSize
+    )
+    check(snapTop.dockedEdge == .top && snapTop.origin.y == usable.maxY)
+
+    let snapBottom = HUDPlacementMath.evaluateDrag(
+      rawOrigin: CGPoint(x: 500, y: usable.minY + 10),
+      screenFrame: primaryScreen,
+      menuBarHeight: 24,
+      hudSize: hudSize
+    )
+    check(snapBottom.dockedEdge == .bottom && snapBottom.origin.y == usable.minY)
+
+    let snapLeft = HUDPlacementMath.evaluateDrag(
+      rawOrigin: CGPoint(x: usable.minX + 10, y: 400),
+      screenFrame: primaryScreen,
+      menuBarHeight: 24,
+      hudSize: hudSize
+    )
+    check(snapLeft.dockedEdge == .left && snapLeft.origin.x == usable.minX)
+
+    let snapRight = HUDPlacementMath.evaluateDrag(
+      rawOrigin: CGPoint(x: usable.maxX - 10, y: 400),
+      screenFrame: primaryScreen,
+      menuBarHeight: 24,
+      hudSize: hudSize
+    )
+    check(snapRight.dockedEdge == .right && snapRight.origin.x == usable.maxX)
+
+    // Secondary display with negative X coordinates
+    let secondaryScreen = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+    let secUsable = HUDPlacementMath.usableBounds(
+      screenFrame: secondaryScreen, menuBarHeight: 24, hudSize: hudSize)
+    let resolvedSec = HUDPlacementMath.resolvedOrigin(
+      placement: DisplayHUDPlacement(normalizedX: 0.0, normalizedY: 1.0, dockEdge: .left),
+      screenFrame: secondaryScreen,
+      menuBarHeight: 24,
+      auxTopRightMidX: nil,
+      hudSize: hudSize
+    )
+    check(resolvedSec.x == secUsable.minX && resolvedSec.y == secUsable.maxY)
+
+    // Codable roundtrip for per-display dictionary
+    let encodedPlacements = try! JSONEncoder().encode([
+      "disp-1": snapTop.placement,
+      "disp-2": snapLeft.placement,
+    ])
+    let decodedPlacements = try! JSONDecoder().decode(
+      [String: DisplayHUDPlacement].self, from: encodedPlacements)
+    check(decodedPlacements["disp-1"] == snapTop.placement)
+    check(decodedPlacements["disp-2"] == snapLeft.placement)
+
+    // Slide offset direction per dock edge
+    check(HUDPlacementMath.slideOffset(for: .top).y > 0)
+    check(HUDPlacementMath.slideOffset(for: .bottom).y < 0)
+    check(HUDPlacementMath.slideOffset(for: .left).x < 0)
+    check(HUDPlacementMath.slideOffset(for: .right).x > 0)
+
+    // Localization resolution, parity & hot-switching tests
+    check(L10n.resolve(.zhHans, preferredLanguages: ["en-US"]) == .zhHans)
+    check(L10n.resolve(.en, preferredLanguages: ["zh-Hans-CN"]) == .en)
+    check(L10n.resolve(.system, preferredLanguages: ["zh-Hans-CN", "en-US"]) == .zhHans)
+    check(L10n.resolve(.system, preferredLanguages: ["zh-Hant-TW"]) == .zhHans)
+    check(L10n.resolve(.system, preferredLanguages: ["en-US"]) == .en)
+    check(L10n.resolve(.system, preferredLanguages: ["fr-FR"]) == .en)
+    check(Set(L10n.zhStrings.keys) == Set(L10n.enStrings.keys))
+    check(L10n.zhStrings.values.allSatisfy { !$0.isEmpty })
+    check(L10n.enStrings.values.allSatisfy { !$0.isEmpty })
+
+    let prevLang = L10n.current
+    L10n.current = .zhHans
+    check(SettingsSection.general.title == "通用与模式")
+    check(HUDTheme.liquidGlass.title == "液态玻璃")
+    check(NewAppPolicy.putOnPage2.title == "收纳到第 2 页")
+    L10n.current = .en
+    check(SettingsSection.general.title == "General & Mode")
+    check(HUDTheme.liquidGlass.title == "Liquid Glass")
+    check(NewAppPolicy.putOnPage2.title == "Move to Page 2")
+    check(L10n.tr("store.reorder.stuck", "Page 2", 3).contains("3 times"))
+    L10n.current = prevLang
+
+    // PermissionGuideKind & PermissionGuideMath tests
+    check(PermissionGuideKind.allCases.count == 3)
+    check(PermissionGuideKind.accessibility.settingsURLString.contains("Privacy_Accessibility"))
+    check(PermissionGuideKind.screenRecording.settingsURLString.contains("Privacy_ScreenCapture"))
+    check(PermissionGuideKind.fullDiskAccess.settingsURLString.contains("Privacy_AllFiles"))
+    check(!PermissionGuideKind.accessibility.mayRequireRelaunch)
+    check(PermissionGuideKind.screenRecording.mayRequireRelaunch)
+    check(PermissionGuideKind.fullDiskAccess.mayRequireRelaunch)
+
+    let akRect = PermissionGuideMath.quartzToAppKit(
+      CGRect(x: 200, y: 100, width: 700, height: 500),
+      primaryScreenHeight: 900
+    )
+    check(akRect == CGRect(x: 200, y: 300, width: 700, height: 500))
+
+    let visible = CGRect(x: 0, y: 40, width: 1440, height: 836)
+    let guideSize = CGSize(width: 392, height: 260)
+
+    // Enough room below -> dock centered below target
+    let below = PermissionGuideMath.dockedPlacement(
+      targetWindowFrame: CGRect(x: 370, y: 360, width: 700, height: 480),
+      panelSize: guideSize,
+      visibleScreenFrame: visible
+    )
+    check(below.edge == .below)
+    check(below.origin.x == 524 && below.origin.y == 88)
+
+    // Near bottom edge -> flip above
+    let above = PermissionGuideMath.dockedPlacement(
+      targetWindowFrame: CGRect(x: 370, y: 60, width: 700, height: 480),
+      panelSize: guideSize,
+      visibleScreenFrame: visible
+    )
+    check(above.edge == .above)
+    check(above.origin.x == 524 && above.origin.y == 552)
+
+    // Tall window leaving only horizontal room on right -> dock right
+    let right = PermissionGuideMath.dockedPlacement(
+      targetWindowFrame: CGRect(x: 100, y: 50, width: 700, height: 810),
+      panelSize: guideSize,
+      visibleScreenFrame: visible
+    )
+    check(right.edge == .right)
+    check(right.origin.x == 812)
+
+    // Tall window pushed to right edge -> dock left
+    let left = PermissionGuideMath.dockedPlacement(
+      targetWindowFrame: CGRect(x: 680, y: 50, width: 700, height: 810),
+      panelSize: guideSize,
+      visibleScreenFrame: visible
+    )
+    check(left.edge == .left)
+    check(left.origin.x == 276)
+
+    // No System Settings window yet -> fallback centered near bottom
+    let fallback = PermissionGuideMath.dockedPlacement(
+      targetWindowFrame: nil,
+      panelSize: guideSize,
+      visibleScreenFrame: visible
+    )
+    check(fallback.edge == .fallback)
+    check(fallback.origin.x == 524)
+    check(fallback.origin.y >= visible.minY + 10)
+
     print(
       "\(n) checks passed. MenuBarClientCore configuration only (no activation): \(FBVisibility.checkConfiguration())"
     )

@@ -37,7 +37,7 @@ enum FocusDetector {
         return FocusProbeResult(
           info: parsed,
           fullDiskAccessGranted: true,
-          activeTier: "精准识别（完全磁盘访问）"
+          activeTier: L10n.tr("focus.tier.fda")
         )
       }
       let axInfo = MenuAccess.scanFocus()
@@ -45,13 +45,13 @@ enum FocusDetector {
         return FocusProbeResult(
           info: axInfo,
           fullDiskAccessGranted: true,
-          activeTier: "辅助功能回退"
+          activeTier: L10n.tr("focus.tier.ax")
         )
       }
       return FocusProbeResult(
         info: .inactive,
         fullDiskAccessGranted: true,
-        activeTier: "精准识别（完全磁盘访问）"
+        activeTier: L10n.tr("focus.tier.fda")
       )
     }
 
@@ -60,13 +60,13 @@ enum FocusDetector {
       return FocusProbeResult(
         info: axInfo,
         fullDiskAccessGranted: false,
-        activeTier: "辅助功能回退"
+        activeTier: L10n.tr("focus.tier.ax")
       )
     }
     return FocusProbeResult(
       info: .inactive,
       fullDiskAccessGranted: false,
-      activeTier: "未授权"
+      activeTier: L10n.tr("focus.tier.none")
     )
   }
 }

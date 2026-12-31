@@ -58,7 +58,7 @@ struct SettingsView: View {
             Button {
               store.setEnabled(false)
             } label: {
-              Text("全部显示")
+              Text(L10n.tr("status.menu.showAll"))
                 .frame(maxWidth: .infinity)
             }
             .controlSize(.regular)
@@ -66,7 +66,7 @@ struct SettingsView: View {
             Button {
               store.setEnabled(true)
             } label: {
-              Text("开启收纳")
+              Text(L10n.tr("status.menu.enable"))
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
@@ -74,7 +74,7 @@ struct SettingsView: View {
             .disabled(!store.canEnable)
           }
         }
-        Button("退出 FlipBar") {
+        Button(L10n.tr("menu.quit")) {
           NSApp.terminate(nil)
         }
         .buttonStyle(.borderless)
@@ -122,11 +122,11 @@ struct SettingsView: View {
   }
 
   private var statusText: String {
-    if !store.trusted { return "需要辅助功能权限" }
+    if !store.trusted { return L10n.tr("sidebar.status.needsAX") }
     if store.swapped { return store.activePageName }
-    if store.active { return "已收纳 · \(store.hiddenCount)" }
-    if store.enabled { return "等待就绪" }
-    return "已暂停"
+    if store.active { return L10n.tr("sidebar.status.active", store.hiddenCount) }
+    if store.enabled { return L10n.tr("sidebar.status.waiting") }
+    return L10n.tr("sidebar.status.paused")
   }
 
   // MARK: - Detail Pane
@@ -187,7 +187,7 @@ struct SettingsView: View {
         Button {
           store.refresh()
         } label: {
-          Label("重新扫描", systemImage: "arrow.clockwise")
+          Label(L10n.tr("header.rescan"), systemImage: "arrow.clockwise")
         }
         .controlSize(.small)
       }
@@ -213,16 +213,16 @@ struct SettingsView: View {
           }
           Spacer()
           if !store.trusted {
-            Button("授权辅助功能") {
-              MenuAccess.request()
+            Button(L10n.tr("general.grantAX")) {
+              store.openPermissionGuide(.accessibility)
             }
             .buttonStyle(.borderedProminent)
           } else if store.enabled {
-            Button("全部显示") {
+            Button(L10n.tr("status.menu.showAll")) {
               store.setEnabled(false)
             }
           } else {
-            Button("开启收纳") {
+            Button(L10n.tr("status.menu.enable")) {
               store.setEnabled(true)
             }
             .buttonStyle(.borderedProminent)
@@ -232,16 +232,82 @@ struct SettingsView: View {
       }
 
       VStack(alignment: .leading, spacing: 10) {
-        sectionTitle("交互与行为")
+        sectionTitle(L10n.tr("general.behavior.title"))
         settingsCard {
           VStack(alignment: .leading, spacing: 12) {
+            HStack {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.tr("settings.language"))
+                Text(L10n.tr("settings.language.hint"))
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+              Spacer()
+              Picker(
+                "",
+                selection: Binding(get: { store.language }, set: store.setLanguage)
+              ) {
+                ForEach(AppLanguage.allCases, id: \.self) { lang in
+                  Text(lang.title).tag(lang)
+                }
+              }
+              .labelsHidden()
+              .frame(width: 170)
+            }
+            Divider()
             Toggle(
-              "在菜单栏右侧滚动触发",
+              L10n.tr("general.launchAtLogin"),
+              isOn: Binding(get: { store.launchAtLogin }, set: store.setLaunchAtLogin)
+            )
+            if store.loginItemStatus == .requiresApproval || !store.installed {
+              HStack(spacing: 7) {
+                Circle()
+                  .fill(Color.orange)
+                  .frame(width: 6, height: 6)
+                Text(
+                  !store.installed
+                    ? L10n.tr("general.launchAtLogin.installHint")
+                    : L10n.tr("general.launchAtLogin.approvalHint")
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Spacer()
+                if store.loginItemStatus == .requiresApproval {
+                  Button(L10n.tr("general.launchAtLogin.openSettings")) {
+                    store.openLoginItemsSettings()
+                  }
+                  .controlSize(.mini)
+                }
+              }
+            }
+            Divider()
+            HStack {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.tr("general.newAppPolicy"))
+                Text(L10n.tr("general.newAppPolicy.hint"))
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+              Spacer()
+              Picker(
+                "",
+                selection: Binding(get: { store.newAppPolicy }, set: store.setNewAppPolicy)
+              ) {
+                ForEach(NewAppPolicy.allCases, id: \.self) { policy in
+                  Text(policy.title).tag(policy)
+                }
+              }
+              .labelsHidden()
+              .frame(width: 170)
+            }
+            Divider()
+            Toggle(
+              L10n.tr("general.scroll"),
               isOn: Binding(get: { store.scroll }, set: store.setScroll)
             )
             Divider()
             HStack {
-              Text("离开菜单栏后自动回到第 1 页")
+              Text(L10n.tr("general.autoReturn"))
               Spacer()
               Picker(
                 "",
@@ -260,7 +326,7 @@ struct SettingsView: View {
             }
             Divider()
             Toggle(
-              "平滑翻页提示与切换动画",
+              L10n.tr("general.animate"),
               isOn: Binding(
                 get: { store.appearance.animateTransitions }, set: store.setAnimateTransitions)
             )
@@ -271,15 +337,15 @@ struct SettingsView: View {
                   .frame(width: 6, height: 6)
                 Text(
                   store.screenCaptureGranted
-                    ? "已授权屏幕录制：翻页时平滑淡化过渡并遮蔽图标重排"
-                    : "开启屏幕录制权限后可启用顶部图标平滑淡化过渡"
+                    ? L10n.tr("general.screenCapture.granted")
+                    : L10n.tr("general.screenCapture.needed")
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 Spacer()
                 if !store.screenCaptureGranted {
-                  Button("前往授权") {
-                    MenuBarSlideTransition.requestScreenCaptureAccess()
+                  Button(L10n.tr("general.screenCapture.grant")) {
+                    store.openPermissionGuide(.screenRecording)
                   }
                   .controlSize(.mini)
                 }
@@ -293,18 +359,18 @@ struct SettingsView: View {
   }
 
   private var statusSummaryTitle: String {
-    if !store.trusted { return "尚未获得辅助功能权限" }
-    if store.swapped { return "正在显示 \(store.activePageName)" }
-    if store.active { return "收纳运行中（\(store.hiddenCount) 个图标）" }
-    if store.enabled { return "等待收纳应用就绪" }
-    return "已暂停收纳（全部显示中）"
+    if !store.trusted { return L10n.tr("general.status.needsAX.title") }
+    if store.swapped { return L10n.tr("general.status.swapped.title", store.activePageName) }
+    if store.active { return L10n.tr("general.status.active.title", store.hiddenCount) }
+    if store.enabled { return L10n.tr("general.status.waiting.title") }
+    return L10n.tr("general.status.paused.title")
   }
 
   private var statusSummarySubtitle: String {
-    if !store.trusted { return "授权后即可扫描和收纳第三方菜单栏应用。" }
-    if store.layout.order.isEmpty { return "前往「菜单栏布局」把不常用应用拖入第 2 页即可开始收纳。" }
-    if store.active { return "在菜单栏右侧滚动或点击图标即可翻页切换，可随时点击「全部显示」恢复。" }
-    return "已配置 \(store.layout.order.count) 个收纳应用，开启收纳后将在顶部菜单栏按页切换显示。"
+    if !store.trusted { return L10n.tr("general.status.needsAX.subtitle") }
+    if store.layout.order.isEmpty { return L10n.tr("general.status.empty.subtitle") }
+    if store.active { return L10n.tr("general.status.active.subtitle") }
+    return L10n.tr("general.status.paused.subtitle", store.layout.order.count)
   }
 
   // MARK: - Appearance
@@ -312,7 +378,7 @@ struct SettingsView: View {
   private var appearanceSection: some View {
     VStack(alignment: .leading, spacing: 18) {
       VStack(alignment: .leading, spacing: 10) {
-        sectionTitle("菜单栏图标")
+        sectionTitle(L10n.tr("appearance.menuBarIcon.title"))
         settingsCard {
           VStack(alignment: .leading, spacing: 14) {
             LazyVGrid(
@@ -358,7 +424,7 @@ struct SettingsView: View {
             }
             Divider()
             Toggle(
-              "菜单栏显示收纳数量角标（翻页收纳页自动隐藏）",
+              L10n.tr("appearance.showCountBadge"),
               isOn: Binding(get: { store.appearance.showCountBadge }, set: store.setShowCountBadge)
             )
             .toggleStyle(.switch)
@@ -367,6 +433,348 @@ struct SettingsView: View {
           }
         }
       }
+
+      VStack(alignment: .leading, spacing: 10) {
+        HStack {
+          sectionTitle(L10n.tr("appearance.hud.title"))
+          Spacer()
+          Button(L10n.tr("appearance.hud.preview")) {
+            store.previewHUD()
+          }
+          .controlSize(.small)
+        }
+        settingsCard {
+          VStack(alignment: .leading, spacing: 14) {
+            hudLivePreview
+
+            LazyVGrid(
+              columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
+              spacing: 8
+            ) {
+              ForEach(HUDTheme.allCases, id: \.self) { theme in
+                let isSelected = store.appearance.hudTheme == theme
+                Button {
+                  store.setHUDTheme(theme)
+                } label: {
+                  VStack(spacing: 6) {
+                    hudThemeSwatch(theme)
+                    Text(theme.title)
+                      .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                  }
+                  .frame(maxWidth: .infinity)
+                  .padding(.vertical, 8)
+                  .background(
+                    isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                  )
+                  .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                      .strokeBorder(
+                        isSelected ? Color.accentColor : Color.primary.opacity(0.08),
+                        lineWidth: isSelected ? 1.5 : 0.75
+                      )
+                  )
+                }
+                .buttonStyle(.plain)
+              }
+            }
+
+            Divider()
+
+            HStack {
+              Text(L10n.tr("appearance.hud.indicator"))
+              Spacer()
+              Picker(
+                "",
+                selection: Binding(
+                  get: { store.appearance.hudIndicatorStyle },
+                  set: store.setHUDIndicatorStyle
+                )
+              ) {
+                ForEach(HUDIndicatorStyle.allCases, id: \.self) { style in
+                  Text(style.title).tag(style)
+                }
+              }
+              .pickerStyle(.segmented)
+              .labelsHidden()
+              .frame(width: 280)
+            }
+
+            Divider()
+
+            HStack(spacing: 12) {
+              Text(L10n.tr("appearance.hud.tintColor"))
+              Spacer()
+              ForEach(HUDTintColor.allCases, id: \.self) { color in
+                let selected = store.appearance.hudTintColor == color
+                Button {
+                  store.setHUDTintColor(color)
+                } label: {
+                  Circle()
+                    .fill(swatchSwiftUIColor(color))
+                    .frame(width: 18, height: 18)
+                    .overlay(
+                      Circle()
+                        .strokeBorder(
+                          selected ? Color.primary : Color.primary.opacity(0.16),
+                          lineWidth: selected ? 2 : 0.75
+                        )
+                        .padding(-2.5)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(color.title)
+              }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+              HStack {
+                Text(L10n.tr("appearance.hud.tintIntensity"))
+                Spacer()
+                Text("\(Int((store.appearance.hudTintIntensity * 100).rounded()))%")
+                  .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                  .foregroundStyle(.secondary)
+              }
+              Slider(
+                value: Binding(
+                  get: { store.appearance.hudTintIntensity },
+                  set: store.setHUDTintIntensity
+                ),
+                in: 0...1
+              )
+              if HUDStyleMath.needsReadabilityWarning(
+                theme: store.appearance.hudTheme,
+                tint: store.appearance.hudTintIntensity
+              ) {
+                HStack(spacing: 6) {
+                  Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .font(.caption)
+                  Text(L10n.tr("appearance.hud.readabilityWarning"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+              }
+            }
+          }
+        }
+      }
+
+      VStack(alignment: .leading, spacing: 10) {
+        HStack {
+          sectionTitle(L10n.tr("appearance.display.title"))
+          Spacer()
+          Button(
+            store.isRepositioningHUD
+              ? L10n.tr("appearance.display.finishAdjust")
+              : L10n.tr("appearance.display.startAdjust")
+          ) {
+            store.setRepositioningHUD(!store.isRepositioningHUD)
+          }
+          .controlSize(.small)
+          .buttonStyle(.borderedProminent)
+          if !store.hudPlacements.isEmpty {
+            Button(L10n.tr("appearance.display.resetAll")) {
+              store.resetAllHUDPlacements()
+            }
+            .controlSize(.small)
+          }
+        }
+        settingsCard {
+          VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(NSScreen.screens.enumerated()), id: \.offset) { idx, screen in
+              let key = DisplayIdentity.key(for: screen)
+              let placement = store.hudPlacements[key]
+              if idx > 0 { Divider() }
+              HStack(spacing: 10) {
+                Image(systemName: "display")
+                  .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                  Text(DisplayIdentity.summaryName(for: screen))
+                    .font(.callout.weight(.medium))
+                  Text("\(Int(screen.frame.width))×\(Int(screen.frame.height))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(placement?.dockEdge.title ?? L10n.tr("hud.dock.default"))
+                  .font(.caption)
+                  .foregroundStyle(placement == nil ? Color.secondary : Color.accentColor)
+                if placement != nil {
+                  Button(L10n.tr("appearance.display.reset")) {
+                    store.resetHUDPlacement(for: key)
+                  }
+                  .controlSize(.mini)
+                }
+              }
+            }
+            Text(L10n.tr("appearance.display.hint"))
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+      }
+
+      VStack(alignment: .leading, spacing: 10) {
+        sectionTitle(L10n.tr("appearance.feedback.title"))
+        settingsCard {
+          VStack(alignment: .leading, spacing: 12) {
+            Toggle(
+              L10n.tr("appearance.feedback.haptics"),
+              isOn: Binding(
+                get: { store.appearance.hapticFeedback },
+                set: store.setHapticFeedback
+              )
+            )
+            Divider()
+            Toggle(
+              L10n.tr("appearance.feedback.dockGlow"),
+              isOn: Binding(
+                get: { store.appearance.dockGlowEnabled },
+                set: store.setDockGlowEnabled
+              )
+            )
+            if store.appearance.dockGlowEnabled {
+              HStack(spacing: 12) {
+                Text(L10n.tr("appearance.feedback.glowColor"))
+                Spacer()
+                ForEach(HUDTintColor.allCases, id: \.self) { color in
+                  let selected = store.appearance.dockGlowColor == color
+                  Button {
+                    store.setDockGlowColor(color)
+                  } label: {
+                    Circle()
+                      .fill(swatchSwiftUIColor(color))
+                      .frame(width: 18, height: 18)
+                      .overlay(
+                        Circle()
+                          .strokeBorder(
+                            selected ? Color.primary : Color.primary.opacity(0.16),
+                            lineWidth: selected ? 2 : 0.75
+                          )
+                          .padding(-2.5)
+                      )
+                  }
+                  .buttonStyle(.plain)
+                  .help(color.title)
+                }
+              }
+            }
+          }
+          .toggleStyle(.switch)
+        }
+      }
+    }
+  }
+
+  private func swatchSwiftUIColor(_ tint: HUDTintColor) -> Color {
+    guard let rgb = tint.rgb else { return Color.accentColor }
+    return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+  }
+
+  private func hudThemeSwatch(_ theme: HUDTheme) -> some View {
+    let baseColor = swatchSwiftUIColor(store.appearance.hudTintColor)
+    let fill: AnyShapeStyle = {
+      switch theme {
+      case .system: return AnyShapeStyle(.regularMaterial)
+      case .liquidGlass: return AnyShapeStyle(baseColor.opacity(0.28))
+      case .frost: return AnyShapeStyle(Color.white.opacity(0.55))
+      case .graphite: return AnyShapeStyle(Color(white: 0.16))
+      case .tinted: return AnyShapeStyle(baseColor.opacity(0.85))
+      }
+    }()
+    return Capsule()
+      .fill(fill)
+      .frame(width: 44, height: 18)
+      .overlay(
+        Capsule()
+          .strokeBorder(
+            theme == .liquidGlass || theme == .frost
+              ? Color.white.opacity(0.55) : Color.primary.opacity(0.18),
+            lineWidth: 0.8
+          )
+      )
+  }
+
+  private var hudLivePreview: some View {
+    let theme = store.appearance.hudTheme
+    let tint = HUDStyleMath.clampedTint(store.appearance.hudTintIntensity)
+    let base = swatchSwiftUIColor(store.appearance.hudTintColor)
+    let isDark = theme == .graphite || theme == .tinted || (theme == .liquidGlass && tint > 0.55)
+    let fg: Color = isDark ? .white : .primary
+    let activeDot: Color = (theme == .tinted || (theme == .liquidGlass && tint > 0.55))
+      ? .white : (theme == .graphite && store.appearance.hudTintColor == .accent ? .white : base)
+    let inactiveDot: Color = isDark ? Color.white.opacity(0.4) : Color.secondary.opacity(0.45)
+
+    return ZStack {
+      LinearGradient(
+        colors: [
+          Color(red: 0.25, green: 0.36, blue: 0.58),
+          Color(red: 0.52, green: 0.62, blue: 0.72),
+          Color(red: 0.78, green: 0.72, blue: 0.66),
+        ],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+      )
+      .frame(height: 62)
+      .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+      HStack(spacing: 7) {
+        if store.appearance.hudIndicatorStyle != .numericAndTitle {
+          HStack(spacing: 4) {
+            Capsule().fill(activeDot).frame(width: 12, height: 5)
+            Circle().fill(inactiveDot).frame(width: 5, height: 5)
+          }
+        } else {
+          Text("1/2")
+            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(fg)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+              (isDark ? Color.white : Color.primary).opacity(0.16),
+              in: Capsule()
+            )
+        }
+        if store.appearance.hudIndicatorStyle != .dotsOnly {
+          Text(store.activePageName)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(fg)
+        }
+      }
+      .padding(.horizontal, 12)
+      .frame(height: 28)
+      .background {
+        ZStack {
+          if theme == .graphite {
+            Capsule().fill(Color(white: 0.12).opacity(0.65 + tint * 0.25))
+          } else if theme == .tinted {
+            Capsule().fill(base.opacity(0.50 + tint * 0.45))
+          } else {
+            Capsule().fill(theme == .frost ? .thickMaterial : .regularMaterial)
+            Capsule().fill(base.opacity(theme == .system ? tint * 0.35 : tint * 0.45))
+          }
+          if theme == .liquidGlass || theme == .frost {
+            Capsule().fill(
+              LinearGradient(
+                colors: [Color.white.opacity(theme == .liquidGlass ? 0.34 : 0.24), .clear],
+                startPoint: .top,
+                endPoint: .bottom
+              )
+            )
+          }
+        }
+      }
+      .overlay(
+        Capsule().strokeBorder(
+          isDark || theme == .liquidGlass ? Color.white.opacity(0.32) : Color.primary.opacity(0.14),
+          lineWidth: 0.9
+        )
+      )
+      .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
     }
   }
 
@@ -379,20 +787,20 @@ struct SettingsView: View {
       return .page(pages[pages.count > 1 ? 1 : 0].id)
     }()
     return VStack(alignment: .leading, spacing: 8) {
-      Picker("FlipBar 菜单栏图标", selection: placement) {
-        Text("常驻所有页").tag(OwnIconPlacement.alwaysVisible)
-        Text("仅在指定页显示").tag(pageMode)
-        Text("始终隐藏").tag(OwnIconPlacement.alwaysHidden)
+      Picker(L10n.tr("appearance.ownIcon.label"), selection: placement) {
+        Text(L10n.tr("appearance.ownIcon.alwaysVisible")).tag(OwnIconPlacement.alwaysVisible)
+        Text(L10n.tr("appearance.ownIcon.page")).tag(pageMode)
+        Text(L10n.tr("appearance.ownIcon.alwaysHidden")).tag(OwnIconPlacement.alwaysHidden)
       }
       .pickerStyle(.segmented)
       if case .page = placement.wrappedValue {
-        Picker("显示页面", selection: placement) {
+        Picker(L10n.tr("appearance.ownIcon.pagePicker"), selection: placement) {
           ForEach(pages) { page in
             Text(page.name).tag(OwnIconPlacement.page(page.id))
           }
         }
       }
-      Text("隐藏图标时可在菜单栏右侧用滚轮翻页。随时可从聚焦搜索（Spotlight）或「应用程序」打开 FlipBar 进入设置。")
+      Text(L10n.tr("appearance.ownIcon.hint"))
         .font(.caption)
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
@@ -404,52 +812,61 @@ struct SettingsView: View {
   private var permissionsSection: some View {
     VStack(alignment: .leading, spacing: 18) {
       VStack(alignment: .leading, spacing: 10) {
-        sectionTitle("系统检查清单")
+        HStack {
+          sectionTitle(L10n.tr("perm.checklist.title"))
+          Spacer()
+          Button {
+            store.openPermissionGuide(store.nextUngrantedPermissionKind)
+          } label: {
+            Label(L10n.tr("permGuide.launchButton"), systemImage: "hand.draw")
+          }
+          .controlSize(.small)
+        }
         settingsCard {
           VStack(spacing: 12) {
             diagnosticRow(
-              title: "安装位置",
+              title: L10n.tr("perm.install"),
               ok: store.installed,
-              status: store.installed ? "位于 /Applications" : "不在 /Applications（仅预览模式）",
+              status: store.installed ? L10n.tr("perm.install.ok") : L10n.tr("perm.install.warn"),
               actionTitle: nil,
               action: nil
             )
             Divider()
             diagnosticRow(
-              title: "辅助功能权限",
+              title: L10n.tr("perm.ax"),
               ok: store.trusted,
-              status: store.trusted ? "已授权" : "未授权",
-              actionTitle: store.trusted ? "重新检查" : "打开设置",
+              status: store.trusted ? L10n.tr("perm.ax.ok") : L10n.tr("perm.ax.warn"),
+              actionTitle: store.trusted ? L10n.tr("perm.ax.recheck") : L10n.tr("perm.openSettings"),
               action: {
                 if store.trusted {
                   store.refresh()
                 } else {
-                  MenuAccess.request()
+                  store.openPermissionGuide(.accessibility)
                 }
               }
             )
             Divider()
             diagnosticRow(
-              title: "屏幕录制权限（可选）",
+              title: L10n.tr("perm.sc"),
               ok: store.screenCaptureGranted,
-              status: store.screenCaptureGranted ? "已授权（用于翻页平滑过渡）" : "未授权（仅影响翻页淡化动画）",
-              actionTitle: store.screenCaptureGranted ? nil : "打开设置",
+              status: store.screenCaptureGranted ? L10n.tr("perm.sc.ok") : L10n.tr("perm.sc.warn"),
+              actionTitle: store.screenCaptureGranted ? nil : L10n.tr("perm.openSettings"),
               action: store.screenCaptureGranted
-                ? nil : { MenuBarSlideTransition.requestScreenCaptureAccess() }
+                ? nil : { store.openPermissionGuide(.screenRecording) }
             )
             Divider()
             diagnosticRow(
-              title: "冲突工具检测",
+              title: L10n.tr("perm.conflict"),
               ok: store.conflict == nil,
-              status: store.conflict.map { "检测到 \($0)，请先退出" } ?? "未发现冲突",
+              status: store.conflict.map { L10n.tr("perm.conflict.found", $0) } ?? L10n.tr("perm.conflict.none"),
               actionTitle: nil,
               action: nil
             )
             Divider()
             diagnosticRow(
-              title: "系统菜单栏接口",
+              title: L10n.tr("perm.api"),
               ok: store.supported,
-              status: store.supported ? "macOS 27 MenuBarClientCore 可用" : "当前系统不支持收纳",
+              status: store.supported ? L10n.tr("perm.api.ok") : L10n.tr("perm.api.warn"),
               actionTitle: nil,
               action: nil
             )
@@ -458,28 +875,28 @@ struct SettingsView: View {
       }
 
       VStack(alignment: .leading, spacing: 10) {
-        sectionTitle("系统状态补偿")
+        sectionTitle(L10n.tr("perm.compensation.title"))
         settingsCard {
           VStack(alignment: .leading, spacing: 12) {
             Toggle(
-              "收纳时在菜单栏代显勿扰/专注模式",
+              L10n.tr("perm.focusProxy.toggle"),
               isOn: Binding(get: { store.appearance.showFocusProxy }, set: store.setShowFocusProxy)
             )
             .toggleStyle(.switch)
             Divider()
             diagnosticRow(
-              title: "完全磁盘访问（读取专注模式）",
+              title: L10n.tr("perm.fda"),
               ok: store.fullDiskAccessGranted,
               status: store.fullDiskAccessGranted
-                ? "已授权（精准还原勿扰/工作/睡眠/自定义图标）"
-                : "未授权（收纳时需此权限读取系统专注状态与图标）",
-              actionTitle: store.fullDiskAccessGranted ? nil : "打开设置",
+                ? L10n.tr("perm.fda.ok")
+                : L10n.tr("perm.fda.warn"),
+              actionTitle: store.fullDiskAccessGranted ? nil : L10n.tr("perm.openSettings"),
               action: store.fullDiskAccessGranted
-                ? nil : { store.openFullDiskAccessSettings() }
+                ? nil : { store.openPermissionGuide(.fullDiskAccess) }
             )
             Divider()
             HStack(spacing: 8) {
-              Text("当前专注模式检测")
+              Text(L10n.tr("perm.focus.current"))
                 .font(.callout)
               Text("· \(store.focusDetectionTier)")
                 .font(.caption)
@@ -498,16 +915,16 @@ struct SettingsView: View {
                     .foregroundStyle(Color.primary)
                 }
               } else {
-                Text("未开启")
+                Text(L10n.tr("perm.focus.off"))
                   .font(.callout)
                   .foregroundStyle(Color.secondary)
               }
-              Button("立即检测") {
+              Button(L10n.tr("perm.focus.checkNow")) {
                 store.refreshFocus()
               }
               .controlSize(.small)
             }
-            Text("提示：代显图标出现后，可按住 ⌘ 拖动到控制中心或时钟旁，macOS 会记住该位置。")
+            Text(L10n.tr("perm.focus.hint"))
               .font(.caption)
               .foregroundStyle(.secondary)
               .fixedSize(horizontal: false, vertical: true)
@@ -516,9 +933,9 @@ struct SettingsView: View {
       }
 
       VStack(alignment: .leading, spacing: 10) {
-        sectionTitle("安全与恢复")
+        sectionTitle(L10n.tr("perm.safety.title"))
         settingsCard {
-          Text("FlipBar 仅持有临时的系统菜单栏显示限制，不修改任何系统偏好文件。若找不到菜单栏图标，只需在 Finder 中再次打开 FlipBar，应用会自动恢复全部显示并打开此设置窗口；退出 FlipBar 后系统也会立即解除限制。")
+          Text(L10n.tr("perm.safety.body"))
             .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)

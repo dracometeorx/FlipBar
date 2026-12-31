@@ -5,6 +5,7 @@
 <key>CFBundleName</key><string>FlipBar</string>
 <key>CFBundleIdentifier</key><string>org.flipbar.FlipBar</string>
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+<key>CFBundleLocalizations</key><array><string>zh_CN</string><string>en</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>FlipBar.icns</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>

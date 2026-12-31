@@ -51,7 +51,7 @@ enum ItemKey {
     if let range = key.range(of: "::idx:"),
       let n = Int(key[range.upperBound...])
     {
-      return "图标 \(n + 1)"
+      return L10n.tr("item.numbered", n + 1)
     }
     return ""
   }
@@ -74,7 +74,7 @@ enum ItemKey {
     if !cleanID.isEmpty {
       return cleanID
     }
-    return "图标 \(index + 1)"
+    return L10n.tr("item.numbered", index + 1)
   }
 }
 
@@ -120,7 +120,7 @@ enum SystemItemInfo {
       return ("FlipBar", "chevron.down")
     }
     if bundle == "com.apple.TextInputMenuAgent" {
-      return ("输入法", "character.textbox")
+      return (L10n.tr("sys.textInput"), "character.textbox")
     }
     let combined = "\(identifier) \(title)".lowercased()
     if combined.contains("wifi") || combined.contains("wi-fi") || combined.contains("wi\u{2011}fi")
@@ -129,54 +129,54 @@ enum SystemItemInfo {
       return ("Wi-Fi", "wifi")
     }
     if combined.contains("bluetooth") || combined.contains("蓝牙") {
-      return ("蓝牙", "antenna.radiowaves.left.and.right")
+      return (L10n.tr("sys.bluetooth"), "antenna.radiowaves.left.and.right")
     }
     if combined.contains("battery") || combined.contains("电池") {
-      return ("电池", "battery.100")
+      return (L10n.tr("sys.battery"), "battery.100")
     }
     if combined.contains("sound") || combined.contains("volume") || combined.contains("声音")
       || combined.contains("音量")
     {
-      return ("声音", "speaker.wave.2.fill")
+      return (L10n.tr("sys.sound"), "speaker.wave.2.fill")
     }
     if combined.contains("display") || combined.contains("显示器") {
-      return ("显示器", "sun.max.fill")
+      return (L10n.tr("sys.display"), "sun.max.fill")
     }
     if combined.contains("airdrop") || combined.contains("隔空投送") {
-      return ("隔空投送", "dot.radiowaves.up.forward")
+      return (L10n.tr("sys.airdrop"), "dot.radiowaves.up.forward")
     }
     if combined.contains("nowplaying") || combined.contains("播放") {
-      return ("播放中", "play.circle")
+      return (L10n.tr("sys.nowPlaying"), "play.circle")
     }
     if combined.contains("screenmirroring") || combined.contains("隔空播放")
       || combined.contains("屏幕镜像")
     {
-      return ("屏幕镜像", "rectangle.on.rectangle")
+      return (L10n.tr("sys.screenMirroring"), "rectangle.on.rectangle")
     }
     if combined.contains("siri") {
       return ("Siri", "sparkles")
     }
     if combined.contains("timemachine") || combined.contains("时间机器") {
-      return ("时间机器", "clock.arrow.circlepath")
+      return (L10n.tr("sys.timeMachine"), "clock.arrow.circlepath")
     }
     if combined.contains("vpn") {
       return ("VPN", "lock.shield")
     }
     if combined.contains("spotlight") || combined.contains("聚焦") {
-      return ("聚焦", "magnifyingglass")
+      return (L10n.tr("sys.spotlight"), "magnifyingglass")
     }
     if combined.contains("keyboardbrightness") || combined.contains("键盘亮度") {
-      return ("键盘亮度", "light.max")
+      return (L10n.tr("sys.keyboardBrightness"), "light.max")
     }
     if combined.contains("accessibility") || combined.contains("辅助功能") {
-      return ("辅助功能", "accessibility")
+      return (L10n.tr("sys.accessibility"), "accessibility")
     }
     if combined.contains("hearing") || combined.contains("听觉") {
-      return ("听觉", "ear")
+      return (L10n.tr("sys.hearing"), "ear")
     }
     if combined.contains("fastuserswitching") || combined.contains("user") || combined.contains("用户")
     {
-      return ("用户", "person.crop.circle")
+      return (L10n.tr("sys.user"), "person.crop.circle")
     }
     let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let cleanID = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -290,8 +290,8 @@ struct Layout: Equatable {
   private(set) var alwaysVisible: [String] = []
   private(set) var alwaysVisibleItemOrder: [String] = []
   private(set) var pages: [MenuPage] = [
-    MenuPage(id: "page-1", name: "第 1 页", apps: []),
-    MenuPage(id: "page-2", name: "第 2 页", apps: []),
+    MenuPage(id: "page-1", name: L10n.tr("page.numbered", 1), apps: []),
+    MenuPage(id: "page-2", name: L10n.tr("page.numbered", 2), apps: []),
   ]
   private(set) var ownIconPlacement: OwnIconPlacement = .alwaysVisible
   // The hidden strip is ordered by bundle. Keep FlipBar out of the visibility policy's app lists.
@@ -320,8 +320,8 @@ struct Layout: Equatable {
     alwaysVisible = []
     alwaysVisibleItemOrder = []
     pages = [
-      MenuPage(id: "page-1", name: "第 1 页", apps: []),
-      MenuPage(id: "page-2", name: "第 2 页", apps: migrated),
+      MenuPage(id: "page-1", name: L10n.tr("page.numbered", 1), apps: []),
+      MenuPage(id: "page-2", name: L10n.tr("page.numbered", 2), apps: migrated),
     ]
   }
 
@@ -346,7 +346,7 @@ struct Layout: Equatable {
       snapshot.alwaysVisibleItemOrder, allowedBundles: Set(alwaysVisible), allowSystem: true)
     var builtPages: [MenuPage] = snapshot.pages.enumerated().map { idx, page in
       let trimmed = page.name.trimmingCharacters(in: .whitespacesAndNewlines)
-      let name = trimmed.isEmpty ? "第 \(idx + 1) 页" : trimmed
+      let name = trimmed.isEmpty ? L10n.tr("page.numbered", idx + 1) : trimmed
       let id = page.id.isEmpty ? "page-\(idx + 1)" : page.id
       let cleanedApps = clean(page.apps)
       let cleanedOrder = cleanKeys(
@@ -355,7 +355,7 @@ struct Layout: Equatable {
     }
     while builtPages.count < 2 {
       let next = builtPages.count + 1
-      builtPages.append(MenuPage(id: "page-\(next)", name: "第 \(next) 页", apps: []))
+      builtPages.append(MenuPage(id: "page-\(next)", name: L10n.tr("page.numbered", next), apps: []))
     }
     pages = builtPages
     hiddenOrder = clean(snapshot.alwaysHidden)
@@ -931,7 +931,7 @@ struct Layout: Equatable {
   mutating func addPage(name: String? = nil) -> Int {
     let nextNumber = pages.count + 1
     let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let title = trimmed.isEmpty ? "第 \(nextNumber) 页" : trimmed
+    let title = trimmed.isEmpty ? L10n.tr("page.numbered", nextNumber) : trimmed
     pages.append(MenuPage(id: UUID().uuidString, name: title, apps: []))
     return pages.count - 1
   }
@@ -1310,7 +1310,7 @@ struct FocusInfo: Equatable {
   static let inactive = FocusInfo(isActive: false, modeName: "", symbolName: "moon.fill")
 
   var displayLabel: String {
-    modeName.isEmpty ? "专注模式" : modeName
+    modeName.isEmpty ? L10n.tr("focus.default") : modeName
   }
 }
 
@@ -1381,7 +1381,7 @@ enum FocusClassifier {
     let isActive = !parsedMode.isEmpty || valueTruthy || !alwaysShownInMenuBar
     guard isActive else { return .inactive }
 
-    let modeName = parsedMode.isEmpty ? "勿扰模式" : parsedMode
+    let modeName = parsedMode.isEmpty ? L10n.tr("focus.dnd") : parsedMode
     let symbol = symbolName(for: modeName)
     return FocusInfo(isActive: true, modeName: modeName, symbolName: symbol)
   }
@@ -1467,7 +1467,7 @@ enum FocusDatabaseParser {
       {
         return resolveFocusInfo(modeID: scheduledModeID, modeMap: modeMap)
       }
-      return FocusInfo(isActive: true, modeName: "专注模式", symbolName: "moon.fill")
+      return FocusInfo(isActive: true, modeName: L10n.tr("focus.default"), symbolName: "moon.fill")
     }
 
     return .inactive
@@ -1567,17 +1567,17 @@ enum FocusDatabaseParser {
 
   private static func defaultModeName(forIdentifier modeID: String) -> String {
     let lower = modeID.lowercased()
-    if lower.contains("donotdisturb") || lower.hasSuffix(".default") { return "勿扰模式" }
-    if lower.contains("work") { return "工作" }
-    if lower.contains("sleep") { return "睡眠" }
-    if lower.contains("personal") { return "个人" }
-    if lower.contains("driving") { return "驾驶" }
-    if lower.contains("fitness") { return "健身" }
-    if lower.contains("gaming") { return "游戏" }
-    if lower.contains("reading") { return "阅读" }
-    if lower.contains("mindfulness") { return "正念" }
-    if lower.contains("reduce") { return "减少干扰" }
-    return "专注模式"
+    if lower.contains("donotdisturb") || lower.hasSuffix(".default") { return L10n.tr("focus.dnd") }
+    if lower.contains("work") { return L10n.tr("focus.work") }
+    if lower.contains("sleep") { return L10n.tr("focus.sleep") }
+    if lower.contains("personal") { return L10n.tr("focus.personal") }
+    if lower.contains("driving") { return L10n.tr("focus.driving") }
+    if lower.contains("fitness") { return L10n.tr("focus.fitness") }
+    if lower.contains("gaming") { return L10n.tr("focus.gaming") }
+    if lower.contains("reading") { return L10n.tr("focus.reading") }
+    if lower.contains("mindfulness") { return L10n.tr("focus.mindfulness") }
+    if lower.contains("reduce") { return L10n.tr("focus.reduceInterruptions") }
+    return L10n.tr("focus.default")
   }
 
   private static func findActiveScheduledModeID(
@@ -1897,5 +1897,55 @@ enum MenuBarMatting {
     }
 
     return out
+  }
+}
+
+enum NewAppPolicy: String, CaseIterable, Codable, Equatable {
+  case keepOnPage1 = "page1"
+  case putOnPage2 = "page2"
+  case alwaysHidden = "alwaysHidden"
+
+  var title: String {
+    switch self {
+    case .keepOnPage1: L10n.tr("newApp.page1")
+    case .putOnPage2: L10n.tr("newApp.page2")
+    case .alwaysHidden: L10n.tr("newApp.alwaysHidden")
+    }
+  }
+
+  var targetBucket: IconBucket {
+    switch self {
+    case .keepOnPage1: .page(0)
+    case .putOnPage2: .page(1)
+    case .alwaysHidden: .alwaysHidden
+    }
+  }
+}
+
+extension Layout {
+  static func isAutoManagedNewApp(_ bundle: String) -> Bool {
+    eligible(bundle) && !bundle.lowercased().hasPrefix("com.apple.")
+  }
+
+  mutating func ingestDiscoveredBundles(
+    _ discovered: [String],
+    knownBundles: inout Set<String>,
+    policy: NewAppPolicy
+  ) -> [String] {
+    var seen = Set<String>()
+    var assigned: [String] = []
+    for bundle in discovered where seen.insert(bundle).inserted {
+      guard Self.isAutoManagedNewApp(bundle) else { continue }
+      if knownBundles.contains(bundle) || isExplicitlyAssigned(bundle) {
+        knownBundles.insert(bundle)
+        continue
+      }
+      knownBundles.insert(bundle)
+      if policy != .keepOnPage1 {
+        assign(bundle, to: policy.targetBucket)
+        assigned.append(bundle)
+      }
+    }
+    return assigned
   }
 }

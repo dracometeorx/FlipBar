@@ -11,12 +11,12 @@ enum MenuBarIcon: String, CaseIterable, Equatable {
 
   var title: String {
     switch self {
-    case .chevron: "下箭头"
-    case .dots: "三点"
-    case .fold: "折叠线"
-    case .grid: "四宫格"
-    case .ice: "冰晶"
-    case .arrowLeft: "左箭头"
+    case .chevron: L10n.tr("icon.chevron")
+    case .dots: L10n.tr("icon.dots")
+    case .fold: L10n.tr("icon.fold")
+    case .grid: L10n.tr("icon.grid")
+    case .ice: L10n.tr("icon.ice")
+    case .arrowLeft: L10n.tr("icon.arrowLeft")
     }
   }
 
@@ -53,11 +53,11 @@ enum AutoReturnDelay: Int, CaseIterable, Equatable {
 
   var title: String {
     switch self {
-    case .off: "关闭"
-    case .sec3: "3 秒"
-    case .sec5: "5 秒"
-    case .sec10: "10 秒"
-    case .sec15: "15 秒"
+    case .off: L10n.tr("delay.off")
+    case .sec3: L10n.tr("delay.seconds", 3)
+    case .sec5: L10n.tr("delay.seconds", 5)
+    case .sec10: L10n.tr("delay.seconds", 10)
+    case .sec15: L10n.tr("delay.seconds", 15)
     }
   }
 
@@ -72,12 +72,260 @@ enum OwnIconPlacement: Equatable, Hashable, Codable {
   case alwaysHidden
 }
 
+enum HUDTheme: String, CaseIterable, Codable, Equatable {
+  case system
+  case liquidGlass
+  case frost
+  case graphite
+  case tinted
+
+  var title: String {
+    switch self {
+    case .system: L10n.tr("hud.theme.system")
+    case .liquidGlass: L10n.tr("hud.theme.liquidGlass")
+    case .frost: L10n.tr("hud.theme.frost")
+    case .graphite: L10n.tr("hud.theme.graphite")
+    case .tinted: L10n.tr("hud.theme.tinted")
+    }
+  }
+}
+
+enum HUDTintColor: String, CaseIterable, Codable, Equatable {
+  case accent
+  case ocean
+  case violet
+  case rose
+  case amber
+  case emerald
+
+  var title: String {
+    switch self {
+    case .accent: L10n.tr("hud.color.accent")
+    case .ocean: L10n.tr("hud.color.ocean")
+    case .violet: L10n.tr("hud.color.violet")
+    case .rose: L10n.tr("hud.color.rose")
+    case .amber: L10n.tr("hud.color.amber")
+    case .emerald: L10n.tr("hud.color.emerald")
+    }
+  }
+
+  var rgb: (r: Double, g: Double, b: Double)? {
+    switch self {
+    case .accent: nil
+    case .ocean: (0.14, 0.52, 0.94)
+    case .violet: (0.58, 0.34, 0.94)
+    case .rose: (0.92, 0.28, 0.48)
+    case .amber: (0.94, 0.62, 0.14)
+    case .emerald: (0.16, 0.72, 0.48)
+    }
+  }
+}
+
+enum HUDIndicatorStyle: String, CaseIterable, Codable, Equatable {
+  case dotsAndTitle
+  case numericAndTitle
+  case dotsOnly
+
+  var title: String {
+    switch self {
+    case .dotsAndTitle: L10n.tr("hud.indicator.dotsAndTitle")
+    case .numericAndTitle: L10n.tr("hud.indicator.numericAndTitle")
+    case .dotsOnly: L10n.tr("hud.indicator.dotsOnly")
+    }
+  }
+}
+
+enum HUDStyleMath {
+  static func clampedTint(_ value: Double) -> Double {
+    min(max(value, 0.0), 1.0)
+  }
+
+  static func needsReadabilityWarning(theme: HUDTheme, tint: Double) -> Bool {
+    theme == .liquidGlass && clampedTint(tint) < 0.15
+  }
+}
+
+enum HUDDockEdge: String, CaseIterable, Codable, Equatable {
+  case none
+  case top
+  case bottom
+  case left
+  case right
+
+  var title: String {
+    switch self {
+    case .none: L10n.tr("hud.dock.none")
+    case .top: L10n.tr("hud.dock.top")
+    case .bottom: L10n.tr("hud.dock.bottom")
+    case .left: L10n.tr("hud.dock.left")
+    case .right: L10n.tr("hud.dock.right")
+    }
+  }
+}
+
+struct DisplayHUDPlacement: Codable, Equatable {
+  var normalizedX: Double
+  var normalizedY: Double
+  var dockEdge: HUDDockEdge
+}
+
+struct HUDSnapResult: Equatable {
+  let origin: CGPoint
+  let placement: DisplayHUDPlacement
+  let alignedCenterX: Bool
+  let alignedCenterY: Bool
+  let dockedEdge: HUDDockEdge
+}
+
+enum HUDPlacementMath {
+  static let edgeMargin: CGFloat = 12
+  static let topBarGap: CGFloat = 6
+  static let dockThreshold: CGFloat = 28
+  static let centerSnapThreshold: CGFloat = 14
+
+  static func usableBounds(
+    screenFrame: CGRect,
+    menuBarHeight: CGFloat,
+    hudSize: CGSize
+  ) -> CGRect {
+    let minX = screenFrame.minX + edgeMargin
+    let maxX = max(minX, screenFrame.maxX - edgeMargin - hudSize.width)
+    let minY = screenFrame.minY + edgeMargin
+    let maxY = max(minY, screenFrame.maxY - menuBarHeight - topBarGap - hudSize.height)
+    return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+  }
+
+  static func defaultOrigin(
+    screenFrame: CGRect,
+    menuBarHeight: CGFloat,
+    auxTopRightMidX: CGFloat?,
+    hudSize: CGSize
+  ) -> CGPoint {
+    let usable = usableBounds(screenFrame: screenFrame, menuBarHeight: menuBarHeight, hudSize: hudSize)
+    let anchorX = auxTopRightMidX ?? (screenFrame.maxX - 240)
+    let clampedX = min(max(anchorX - hudSize.width / 2, usable.minX), usable.maxX)
+    return CGPoint(x: clampedX.rounded(), y: usable.maxY.rounded())
+  }
+
+  static func resolvedOrigin(
+    placement: DisplayHUDPlacement?,
+    screenFrame: CGRect,
+    menuBarHeight: CGFloat,
+    auxTopRightMidX: CGFloat?,
+    hudSize: CGSize
+  ) -> CGPoint {
+    guard let placement else {
+      return defaultOrigin(
+        screenFrame: screenFrame,
+        menuBarHeight: menuBarHeight,
+        auxTopRightMidX: auxTopRightMidX,
+        hudSize: hudSize
+      )
+    }
+    let usable = usableBounds(screenFrame: screenFrame, menuBarHeight: menuBarHeight, hudSize: hudSize)
+    let nx = min(max(placement.normalizedX, 0.0), 1.0)
+    let ny = min(max(placement.normalizedY, 0.0), 1.0)
+    var x = usable.minX + usable.width * CGFloat(nx)
+    var y = usable.minY + usable.height * CGFloat(ny)
+    switch placement.dockEdge {
+    case .top: y = usable.maxY
+    case .bottom: y = usable.minY
+    case .left: x = usable.minX
+    case .right: x = usable.maxX
+    case .none: break
+    }
+    return CGPoint(x: x.rounded(), y: y.rounded())
+  }
+
+  static func evaluateDrag(
+    rawOrigin: CGPoint,
+    screenFrame: CGRect,
+    menuBarHeight: CGFloat,
+    hudSize: CGSize
+  ) -> HUDSnapResult {
+    let usable = usableBounds(screenFrame: screenFrame, menuBarHeight: menuBarHeight, hudSize: hudSize)
+    var x = min(max(rawOrigin.x, usable.minX), usable.maxX)
+    var y = min(max(rawOrigin.y, usable.minY), usable.maxY)
+
+    var alignedCenterX = false
+    var alignedCenterY = false
+    if usable.width > 0 && abs(x - usable.midX) <= centerSnapThreshold {
+      x = usable.midX
+      alignedCenterX = true
+    }
+    if usable.height > 0 && abs(y - usable.midY) <= centerSnapThreshold {
+      y = usable.midY
+      alignedCenterY = true
+    }
+
+    let distTop = usable.maxY - y
+    let distBottom = y - usable.minY
+    let distLeft = x - usable.minX
+    let distRight = usable.maxX - x
+
+    var dockedEdge: HUDDockEdge = .none
+    var bestDist = dockThreshold + 0.001
+    if distTop <= dockThreshold && distTop < bestDist {
+      bestDist = distTop
+      dockedEdge = .top
+    }
+    if distBottom <= dockThreshold && distBottom < bestDist {
+      bestDist = distBottom
+      dockedEdge = .bottom
+    }
+    if distLeft <= dockThreshold && distLeft < bestDist {
+      bestDist = distLeft
+      dockedEdge = .left
+    }
+    if distRight <= dockThreshold && distRight < bestDist {
+      dockedEdge = .right
+    }
+
+    switch dockedEdge {
+    case .top: y = usable.maxY
+    case .bottom: y = usable.minY
+    case .left: x = usable.minX
+    case .right: x = usable.maxX
+    case .none: break
+    }
+
+    let roundedX = x.rounded()
+    let roundedY = y.rounded()
+    let nx = usable.width > 0 ? min(max(Double((roundedX - usable.minX) / usable.width), 0.0), 1.0) : 0.5
+    let ny = usable.height > 0 ? min(max(Double((roundedY - usable.minY) / usable.height), 0.0), 1.0) : 1.0
+
+    return HUDSnapResult(
+      origin: CGPoint(x: roundedX, y: roundedY),
+      placement: DisplayHUDPlacement(normalizedX: nx, normalizedY: ny, dockEdge: dockedEdge),
+      alignedCenterX: alignedCenterX,
+      alignedCenterY: alignedCenterY,
+      dockedEdge: dockedEdge
+    )
+  }
+
+  static func slideOffset(for edge: HUDDockEdge, distance: CGFloat = 6) -> CGPoint {
+    switch edge {
+    case .none, .top: CGPoint(x: 0, y: distance)
+    case .bottom: CGPoint(x: 0, y: -distance)
+    case .left: CGPoint(x: -distance, y: 0)
+    case .right: CGPoint(x: distance, y: 0)
+    }
+  }
+}
+
 struct AppearanceConfig: Equatable {
   var menuBarIcon: MenuBarIcon = .chevron
   var showCountBadge: Bool = false
   var animateTransitions: Bool = true
   var showFocusProxy: Bool = true
   var hideMenuBarIcon: Bool = false
+  var hudTheme: HUDTheme = .system
+  var hudTintIntensity: Double = 0.25
+  var hudTintColor: HUDTintColor = .accent
+  var hudIndicatorStyle: HUDIndicatorStyle = .dotsAndTitle
+  var hapticFeedback: Bool = true
+  var dockGlowEnabled: Bool = true
+  var dockGlowColor: HUDTintColor = .violet
 
   func statusItemTitle(
     active: Bool, hiddenCount: Int, activePageIndex: Int = 0, pageCount: Int = 2
@@ -94,16 +342,16 @@ struct AppearanceConfig: Equatable {
     activePageName: String = ""
   ) -> String {
     if activePageIndex > 0 {
-      let label = activePageName.isEmpty ? "第 \(activePageIndex + 1) 页" : activePageName
-      return "FlipBar · 当前：\(label)（滚动或点击翻页，右键管理）"
+      let label = activePageName.isEmpty ? L10n.tr("page.numbered", activePageIndex + 1) : activePageName
+      return L10n.tr("status.tooltip.page", label)
     }
     if active && hiddenCount > 0 {
-      return "FlipBar · 已收纳 \(hiddenCount) 个图标（滚动或点击翻页，右键管理）"
+      return L10n.tr("status.tooltip.active", hiddenCount)
     }
     if enabled {
-      return "FlipBar · 等待收纳就绪（点击打开设置，右键管理）"
+      return L10n.tr("status.tooltip.waiting")
     }
-    return "FlipBar · 未开启收纳（点击打开设置，右键管理）"
+    return L10n.tr("status.tooltip.paused")
   }
 }
 
@@ -117,10 +365,10 @@ enum SettingsSection: String, CaseIterable, Identifiable, Equatable {
 
   var title: String {
     switch self {
-    case .general: "通用与模式"
-    case .icons: "菜单栏布局"
-    case .appearance: "外观与菜单栏"
-    case .permissions: "权限与诊断"
+    case .general: L10n.tr("section.general")
+    case .icons: L10n.tr("section.icons")
+    case .appearance: L10n.tr("section.appearance")
+    case .permissions: L10n.tr("section.permissions")
     }
   }
 
@@ -140,5 +388,139 @@ enum IconFilter {
     guard !trimmed.isEmpty else { return true }
     let needle = trimmed.lowercased()
     return name.lowercased().contains(needle) || bundle.lowercased().contains(needle)
+  }
+}
+
+enum PermissionGuideKind: String, CaseIterable, Identifiable, Equatable {
+  case accessibility
+  case screenRecording
+  case fullDiskAccess
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .accessibility: L10n.tr("permGuide.kind.ax.title")
+    case .screenRecording: L10n.tr("permGuide.kind.sc.title")
+    case .fullDiskAccess: L10n.tr("permGuide.kind.fda.title")
+    }
+  }
+
+  var shortTitle: String {
+    switch self {
+    case .accessibility: L10n.tr("permGuide.kind.ax.short")
+    case .screenRecording: L10n.tr("permGuide.kind.sc.short")
+    case .fullDiskAccess: L10n.tr("permGuide.kind.fda.short")
+    }
+  }
+
+  var subtitle: String {
+    switch self {
+    case .accessibility: L10n.tr("permGuide.kind.ax.subtitle")
+    case .screenRecording: L10n.tr("permGuide.kind.sc.subtitle")
+    case .fullDiskAccess: L10n.tr("permGuide.kind.fda.subtitle")
+    }
+  }
+
+  var symbolName: String {
+    switch self {
+    case .accessibility: "hand.raised.fill"
+    case .screenRecording: "rectangle.dashed.badge.record"
+    case .fullDiskAccess: "externaldrive.fill.badge.checkmark"
+    }
+  }
+
+  var settingsURLString: String {
+    switch self {
+    case .accessibility:
+      "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+    case .screenRecording:
+      "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+    case .fullDiskAccess:
+      "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+    }
+  }
+
+  var mayRequireRelaunch: Bool {
+    switch self {
+    case .accessibility: false
+    case .screenRecording, .fullDiskAccess: true
+    }
+  }
+}
+
+enum PermissionGuideAnchorEdge: Equatable {
+  case below
+  case above
+  case right
+  case left
+  case fallback
+}
+
+struct PermissionGuidePlacement: Equatable {
+  let origin: CGPoint
+  let edge: PermissionGuideAnchorEdge
+}
+
+enum PermissionGuideMath {
+  static let screenMargin: CGFloat = 10
+
+  static func quartzToAppKit(_ rect: CGRect, primaryScreenHeight: CGFloat) -> CGRect {
+    CGRect(
+      x: rect.minX,
+      y: primaryScreenHeight - rect.maxY,
+      width: rect.width,
+      height: rect.height
+    )
+  }
+
+  static func dockedPlacement(
+    targetWindowFrame: CGRect?,
+    panelSize: CGSize,
+    visibleScreenFrame: CGRect,
+    gap: CGFloat = 12
+  ) -> PermissionGuidePlacement {
+    let minX = visibleScreenFrame.minX + screenMargin
+    let maxX = max(minX, visibleScreenFrame.maxX - screenMargin - panelSize.width)
+    let minY = visibleScreenFrame.minY + screenMargin
+    let maxY = max(minY, visibleScreenFrame.maxY - screenMargin - panelSize.height)
+
+    func clampX(_ x: CGFloat) -> CGFloat { min(max(x, minX), maxX).rounded() }
+    func clampY(_ y: CGFloat) -> CGFloat { min(max(y, minY), maxY).rounded() }
+
+    guard let target = targetWindowFrame else {
+      let fx = clampX(visibleScreenFrame.midX - panelSize.width / 2)
+      let fy = clampY(visibleScreenFrame.minY + max(48, visibleScreenFrame.height * 0.14))
+      return PermissionGuidePlacement(origin: CGPoint(x: fx, y: fy), edge: .fallback)
+    }
+
+    let belowY = target.minY - gap - panelSize.height
+    if belowY >= minY {
+      let x = clampX(target.midX - panelSize.width / 2)
+      return PermissionGuidePlacement(origin: CGPoint(x: x, y: belowY.rounded()), edge: .below)
+    }
+
+    let aboveY = target.maxY + gap
+    if aboveY + panelSize.height <= visibleScreenFrame.maxY - screenMargin {
+      let x = clampX(target.midX - panelSize.width / 2)
+      return PermissionGuidePlacement(origin: CGPoint(x: x, y: aboveY.rounded()), edge: .above)
+    }
+
+    let rightX = target.maxX + gap
+    if rightX + panelSize.width <= visibleScreenFrame.maxX - screenMargin {
+      let y = clampY(target.midY - panelSize.height / 2)
+      return PermissionGuidePlacement(origin: CGPoint(x: rightX.rounded(), y: y), edge: .right)
+    }
+
+    let leftX = target.minX - gap - panelSize.width
+    if leftX >= minX {
+      let y = clampY(target.midY - panelSize.height / 2)
+      return PermissionGuidePlacement(origin: CGPoint(x: leftX.rounded(), y: y), edge: .left)
+    }
+
+    return PermissionGuidePlacement(
+      origin: CGPoint(x: clampX(target.midX - panelSize.width / 2), y: clampY(belowY)),
+      edge: .below
+    )
   }
 }

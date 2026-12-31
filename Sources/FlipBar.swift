@@ -6,6 +6,7 @@ import SwiftUI
   private lazy var settingsWindow = SettingsWindowController(store: store)
   private let pageHUD = PageFlipHUD()
   private let barTransition = MenuBarSlideTransition()
+  private let permissionGuide = PermissionGuideController()
   private var item: NSStatusItem!
   private var focusItem: NSStatusItem?
   private var wheel = WheelGate()
@@ -29,7 +30,7 @@ import SwiftUI
     item.autosaveName = "FlipBar"
     if let button = item.button {
       button.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "FlipBar")
-      button.toolTip = "FlipBar · 滚动或点击翻页，右键管理"
+      button.toolTip = L10n.tr("status.tooltip.default")
       button.target = self
       button.action = #selector(clicked)
       button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -38,9 +39,65 @@ import SwiftUI
     store.appearanceChanged = { [weak self] in self?.updateStatusButton() }
     store.focusChanged = { [weak self] in self?.updateFocusStatusItem() }
     store.swapStateChanged = { [weak self] in self?.syncSwapMonitor() }
+    store.languageChanged = { [weak self] in
+      guard let self else { return }
+      self.installMainMenu()
+      self.settingsWindow.refreshTitle()
+      self.updateStatusButton()
+      self.updateFocusStatusItem()
+    }
     store.openSettingsWindow = { [weak self] section in self?.showSettings(section) }
     store.ownStatusItemFrame = { [weak self] in self?.ownStatusItemQuartzFrame() }
     store.cancelActiveTransition = { [weak self] in self?.barTransition.hideImmediate() }
+    store.previewHUDAction = { [weak self] in
+      guard let self else { return }
+      let pos = self.store.navigablePagePosition()
+      let targetScreen =
+        self.settingsWindow.window?.screen
+        ?? self.item.button?.window?.screen
+        ?? NSScreen.main
+      Haptics.pageFlip(enabled: self.store.appearance.hapticFeedback)
+      self.pageHUD.show(
+        pageIndex: pos.index,
+        pageCount: pos.count,
+        pageName: self.store.activePageName,
+        animate: self.store.appearance.animateTransitions,
+        appearance: self.store.appearance,
+        screen: targetScreen,
+        placements: self.store.hudPlacements,
+        duration: 1.8
+      )
+    }
+    store.setRepositionHUDAction = { [weak self] enabled in
+      guard let self else { return }
+      if enabled {
+        let pos = self.store.navigablePagePosition()
+        let targetScreen =
+          self.settingsWindow.window?.screen
+          ?? self.item.button?.window?.screen
+          ?? NSScreen.main
+        self.pageHUD.enterRepositionMode(
+          pageIndex: pos.index,
+          pageCount: pos.count,
+          pageName: self.store.activePageName,
+          appearance: self.store.appearance,
+          screen: targetScreen,
+          placements: self.store.hudPlacements,
+          onSavePlacement: { [weak self] key, placement in
+            self?.store.saveHUDPlacement(placement, for: key)
+          }
+        )
+      } else {
+        self.pageHUD.exitRepositionMode()
+      }
+    }
+    store.openPermissionGuideAction = { [weak self] kind in
+      guard let self else { return }
+      self.permissionGuide.show(kind: kind, store: self.store, openSettings: true)
+    }
+    store.dismissPermissionGuideAction = { [weak self] in
+      self?.permissionGuide.hide()
+    }
     store.start()
     updateStatusButton()
     updateFocusStatusItem()
@@ -58,30 +115,30 @@ import SwiftUI
     let appMenuItem = NSMenuItem()
     let appMenu = NSMenu()
     let prefsItem = appMenu.addItem(
-      withTitle: "设置…", action: #selector(openGeneralSettings), keyEquivalent: ",")
+      withTitle: L10n.tr("menu.settings"), action: #selector(openGeneralSettings), keyEquivalent: ",")
     prefsItem.target = self
     appMenu.addItem(.separator())
     let quitItem = appMenu.addItem(
-      withTitle: "退出 FlipBar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+      withTitle: L10n.tr("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     quitItem.target = NSApp
     appMenuItem.submenu = appMenu
     mainMenu.addItem(appMenuItem)
 
     let editMenuItem = NSMenuItem()
-    let editMenu = NSMenu(title: "编辑")
-    editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+    let editMenu = NSMenu(title: L10n.tr("menu.edit"))
+    editMenu.addItem(withTitle: L10n.tr("menu.undo"), action: Selector(("undo:")), keyEquivalent: "z")
     editMenu.addItem(.separator())
-    editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-    editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-    editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-    editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    editMenu.addItem(withTitle: L10n.tr("menu.cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    editMenu.addItem(withTitle: L10n.tr("menu.copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    editMenu.addItem(withTitle: L10n.tr("menu.paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    editMenu.addItem(withTitle: L10n.tr("menu.selectAll"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     editMenuItem.submenu = editMenu
     mainMenu.addItem(editMenuItem)
 
     let windowMenuItem = NSMenuItem()
-    let windowMenu = NSMenu(title: "窗口")
+    let windowMenu = NSMenu(title: L10n.tr("menu.window"))
     windowMenu.addItem(
-      withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+      withTitle: L10n.tr("menu.closeWindow"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     windowMenuItem.submenu = windowMenu
     mainMenu.addItem(windowMenuItem)
 
@@ -139,27 +196,27 @@ import SwiftUI
         menu.addItem(.separator())
       }
       let settingsItem = menu.addItem(
-        withTitle: "打开设置…", action: #selector(openGeneralSettings), keyEquivalent: ",")
+        withTitle: L10n.tr("status.menu.openSettings"), action: #selector(openGeneralSettings), keyEquivalent: ",")
       settingsItem.target = self
       let manageItem = menu.addItem(
-        withTitle: "菜单栏布局…", action: #selector(manage), keyEquivalent: "")
+        withTitle: L10n.tr("status.menu.layout"), action: #selector(manage), keyEquivalent: "")
       manageItem.target = self
       let appearanceItem = menu.addItem(
-        withTitle: "外观与菜单栏…", action: #selector(openAppearance), keyEquivalent: "")
+        withTitle: L10n.tr("status.menu.appearance"), action: #selector(openAppearance), keyEquivalent: "")
       appearanceItem.target = self
       menu.addItem(.separator())
       if store.enabled {
         let restoreItem = menu.addItem(
-          withTitle: "全部显示", action: #selector(restore), keyEquivalent: "")
+          withTitle: L10n.tr("status.menu.showAll"), action: #selector(restore), keyEquivalent: "")
         restoreItem.target = self
       } else {
         let enableItem = menu.addItem(
-          withTitle: "开启收纳", action: #selector(enableHiding), keyEquivalent: "")
+          withTitle: L10n.tr("status.menu.enable"), action: #selector(enableHiding), keyEquivalent: "")
         enableItem.target = self
         enableItem.isEnabled = store.canEnable
       }
       let quitItem = menu.addItem(
-        withTitle: "退出 FlipBar", action: #selector(quit), keyEquivalent: "q")
+        withTitle: L10n.tr("menu.quit"), action: #selector(quit), keyEquivalent: "q")
       quitItem.target = self
       if let button = item.button {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
@@ -295,13 +352,16 @@ import SwiftUI
       },
       onDissolveStart: { [weak self] in
         guard let self, showHUD else { return }
+        Haptics.pageFlip(enabled: self.store.appearance.hapticFeedback)
         let pos = self.store.navigablePagePosition()
         self.pageHUD.show(
           pageIndex: pos.index,
           pageCount: pos.count,
           pageName: self.store.activePageName,
           animate: self.store.appearance.animateTransitions,
-          screen: screen
+          appearance: self.store.appearance,
+          screen: screen,
+          placements: self.store.hudPlacements
         )
       }
     )
@@ -322,26 +382,26 @@ import SwiftUI
     {
       let menu = NSMenu()
       let titleItem = NSMenuItem(
-        title: "当前：\(store.focusInfo.displayLabel)", action: nil, keyEquivalent: "")
+        title: L10n.tr("focus.menu.current", store.focusInfo.displayLabel), action: nil, keyEquivalent: "")
       titleItem.isEnabled = false
       menu.addItem(titleItem)
       menu.addItem(.separator())
 
       let ccItem = menu.addItem(
-        withTitle: "打开控制中心", action: #selector(openControlCenterFromFocus), keyEquivalent: "")
+        withTitle: L10n.tr("focus.menu.openCC"), action: #selector(openControlCenterFromFocus), keyEquivalent: "")
       ccItem.target = self
 
       let settingsItem = menu.addItem(
-        withTitle: "打开专注模式设置…", action: #selector(openFocusSettingsFromFocus), keyEquivalent: "")
+        withTitle: L10n.tr("focus.menu.openSettings"), action: #selector(openFocusSettingsFromFocus), keyEquivalent: "")
       settingsItem.target = self
 
       let refreshItem = menu.addItem(
-        withTitle: "刷新专注状态", action: #selector(refreshFocusFromMenu), keyEquivalent: "")
+        withTitle: L10n.tr("focus.menu.refresh"), action: #selector(refreshFocusFromMenu), keyEquivalent: "")
       refreshItem.target = self
 
       menu.addItem(.separator())
       let flipBarItem = menu.addItem(
-        withTitle: "打开 FlipBar 设置…", action: #selector(openFlipBarSettingsFromFocus), keyEquivalent: "")
+        withTitle: L10n.tr("focus.menu.openFlipBarSettings"), action: #selector(openFlipBarSettingsFromFocus), keyEquivalent: "")
       flipBarItem.target = self
 
       if let button = focusItem?.button {
@@ -375,8 +435,7 @@ import SwiftUI
           for: store.focusInfo, pointSize: 13.5, weight: .medium)
         button.title = ""
         button.imagePosition = .imageOnly
-        button.toolTip =
-          "\(store.focusInfo.displayLabel)（FlipBar 代显 · 点击切换专注模式，右键更多，按住 ⌘ 可拖动位置）"
+        button.toolTip = L10n.tr("focus.proxy.tooltip", store.focusInfo.displayLabel)
         button.target = self
         button.action = #selector(focusClicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -544,6 +603,7 @@ import SwiftUI
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    permissionGuide.hideImmediate()
     barTransition.hideImmediate()
     pageHUD.hideImmediate()
     swapIdle?.invalidate()

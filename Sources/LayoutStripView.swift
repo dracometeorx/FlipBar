@@ -8,7 +8,7 @@ struct MenuBarLayoutView: View {
   var body: some View {
     let query = store.settingsSearchText
     VStack(alignment: .leading, spacing: 14) {
-      Text("拖拽排布你的菜单栏图标")
+      Text(L10n.tr("layout.headline"))
         .font(.system(size: 15, weight: .medium))
         .foregroundStyle(.secondary)
 
@@ -17,7 +17,7 @@ struct MenuBarLayoutView: View {
         Image(systemName: "lightbulb")
           .font(.system(size: 13))
           .foregroundStyle(.secondary)
-        Text("提示：每一页横条即顶部菜单栏的真实顺序，可直接把本页图标插在常驻图标（带 📌）之间；拖入顶部「常驻区」设为常驻，拖出取消常驻。")
+        Text(L10n.tr("layout.tip"))
           .font(.callout)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
@@ -37,15 +37,15 @@ struct MenuBarLayoutView: View {
             .font(.system(size: 20))
             .foregroundStyle(.orange)
           VStack(alignment: .leading, spacing: 3) {
-            Text("需要辅助功能权限")
+            Text(L10n.tr("layout.needsAX.title"))
               .font(.headline)
-            Text("授权后 FlipBar 才能扫描、分类并排序菜单栏图标。")
+            Text(L10n.tr("layout.needsAX.body"))
               .font(.callout)
               .foregroundStyle(.secondary)
           }
           Spacer()
-          Button("打开系统设置") {
-            MenuAccess.request()
+          Button(L10n.tr("layout.needsAX.button")) {
+            store.openPermissionGuide(.accessibility)
           }
           .buttonStyle(.borderedProminent)
         }
@@ -63,7 +63,7 @@ struct MenuBarLayoutView: View {
           Image(systemName: "magnifyingglass")
             .foregroundStyle(.secondary)
             .font(.system(size: 12))
-          TextField("高亮搜索应用或 Bundle ID…", text: $store.settingsSearchText)
+          TextField(L10n.tr("layout.search.placeholder"), text: $store.settingsSearchText)
             .textFieldStyle(.plain)
             .font(.callout)
           if !query.isEmpty {
@@ -87,7 +87,7 @@ struct MenuBarLayoutView: View {
         Button {
           store.syncCurrentMenuBarOrder()
         } label: {
-          Label("读取当前顺序", systemImage: "arrow.down.to.line")
+          Label(L10n.tr("layout.readCurrentOrder"), systemImage: "arrow.down.to.line")
         }
         .controlSize(.small)
         .disabled(!store.trusted || store.reordering)
@@ -95,7 +95,7 @@ struct MenuBarLayoutView: View {
         Button {
           store.addPage()
         } label: {
-          Label("新建页面", systemImage: "plus")
+          Label(L10n.tr("layout.addPage"), systemImage: "plus")
         }
         .controlSize(.small)
         .buttonStyle(.borderedProminent)
@@ -133,8 +133,8 @@ struct MenuBarLayoutView: View {
       VStack(alignment: .leading, spacing: 18) {
         stripSection(
           bucket: .alwaysVisible,
-          title: "常驻区",
-          subtitle: "每页必显成员 · 拖入设为常驻，拖出取消常驻",
+          title: L10n.tr("layout.pinned.title"),
+          subtitle: L10n.tr("layout.pinned.subtitle"),
           tint: Color(red: 0.14, green: 0.56, blue: 0.62),
           showSystemAnchor: true
         )
@@ -143,7 +143,7 @@ struct MenuBarLayoutView: View {
           stripSection(
             bucket: .page(idx),
             title: page.name,
-            subtitle: idx == 0 ? "默认显示页 · 所见即实际顺序，可与常驻图标自由穿插" : "翻页预览（含常驻图标）· 所见即实际顺序",
+            subtitle: idx == 0 ? L10n.tr("layout.page0.subtitle") : L10n.tr("layout.pageN.subtitle"),
             tint: Color(red: 0.16, green: 0.45, blue: 0.72),
             showSystemAnchor: true
           )
@@ -151,16 +151,17 @@ struct MenuBarLayoutView: View {
 
         stripSection(
           bucket: .alwaysHidden,
-          title: "始终隐藏区",
+          title: L10n.tr("layout.hidden.title"),
           subtitle: store.layout.ownIconPlacement == .alwaysHidden
-            ? "「全部显示」可恢复其他图标，FlipBar 仍隐藏" : "仅在点击「全部显示」时出现",
+            ? L10n.tr("layout.hidden.subtitle.ownHidden")
+            : L10n.tr("layout.hidden.subtitle.default"),
           tint: Color(red: 0.36, green: 0.44, blue: 0.52),
           showSystemAnchor: false
         )
       }
       .padding(.top, 2)
 
-      Text("说明：控制中心与时钟为系统最右侧固定锚点。在任意页内调整常驻图标的相对顺序会自动同步到所有页面；多图标应用（如 Stats）跨区拖拽会整组跟随换页。")
+      Text(L10n.tr("layout.footer"))
         .font(.caption)
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
@@ -189,20 +190,20 @@ struct MenuBarLayoutView: View {
           Circle()
             .fill(Color.green)
             .frame(width: 7, height: 7)
-            .help("当前顶部菜单栏正在显示此页")
+            .help(L10n.tr("layout.livePage.help"))
         }
 
         if case .page(let idx) = bucket, store.renamingPageIndex == idx {
-          TextField("页面名称", text: $store.pageNameDraft)
+          TextField(L10n.tr("layout.rename.placeholder"), text: $store.pageNameDraft)
             .textFieldStyle(.roundedBorder)
             .frame(width: 120)
             .controlSize(.small)
-          Button("保存") {
+          Button(L10n.tr("layout.save")) {
             store.renamePage(at: idx, to: store.pageNameDraft)
           }
           .controlSize(.mini)
           .buttonStyle(.borderedProminent)
-          Button("取消") {
+          Button(L10n.tr("layout.cancel")) {
             store.renamingPageIndex = nil
           }
           .controlSize(.mini)
@@ -226,28 +227,28 @@ struct MenuBarLayoutView: View {
         if case .page(let idx) = bucket {
           if store.enabled && store.canEnable {
             if isLivePage {
-              Text("当前页")
+              Text(L10n.tr("layout.currentPage"))
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.green)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
                 .background(Color.green.opacity(0.14), in: Capsule())
             } else {
-              Button("预览") {
+              Button(L10n.tr("layout.preview")) {
                 store.setActivePage(idx)
               }
               .controlSize(.mini)
-              .help("立即在顶部菜单栏切到此页")
+              .help(L10n.tr("layout.preview.help"))
             }
           }
           Button {
             store.applyMenuBarOrder(forPage: idx)
           } label: {
-            Label("应用排序", systemImage: "arrow.left.arrow.right")
+            Label(L10n.tr("layout.applyOrder"), systemImage: "arrow.left.arrow.right")
           }
           .controlSize(.mini)
           .disabled(store.reordering || !store.enabled || !store.canEnable || !store.trusted)
-          .help("通过 ⌘ + 拖动将此页同步到顶部菜单栏")
+          .help(L10n.tr("layout.applyOrder.pageHelp"))
 
           if store.renamingPageIndex != idx {
             Button {
@@ -258,7 +259,7 @@ struct MenuBarLayoutView: View {
                 .font(.system(size: 11))
             }
             .buttonStyle(.borderless)
-            .help("重命名页面")
+            .help(L10n.tr("layout.rename.help"))
           }
 
           if store.layout.pages.count > 2 {
@@ -270,17 +271,17 @@ struct MenuBarLayoutView: View {
                 .foregroundStyle(.red.opacity(0.85))
             }
             .buttonStyle(.borderless)
-            .help("删除此页面（应用将移回第 1 页）")
+            .help(L10n.tr("layout.delete.help"))
           }
         } else if bucket == .alwaysVisible {
           Button {
             store.applyMenuBarOrder(forPage: store.activePageIndex)
           } label: {
-            Label("应用排序", systemImage: "arrow.left.arrow.right")
+            Label(L10n.tr("layout.applyOrder"), systemImage: "arrow.left.arrow.right")
           }
           .controlSize(.mini)
           .disabled(store.reordering || !store.enabled || !store.canEnable || !store.trusted)
-          .help("对齐常驻区在顶部菜单栏的顺序")
+          .help(L10n.tr("layout.applyOrder.pinnedHelp"))
         }
       }
 
@@ -311,7 +312,7 @@ struct MenuBarLayoutView: View {
               Spacer(minLength: 10)
 
               if items.isEmpty {
-                Text(isDropHere ? "松开以放入此处" : "拖拽图标到这里")
+                Text(isDropHere ? L10n.tr("layout.drop.release") : L10n.tr("layout.drop.dragHere"))
                   .font(.caption)
                   .foregroundStyle(isDropHere ? Color.primary : Color.secondary)
                   .padding(.horizontal, 8)
@@ -368,7 +369,7 @@ struct MenuBarLayoutView: View {
     .foregroundStyle(Color.primary.opacity(0.42))
     .padding(.leading, 2)
     .padding(.trailing, 4)
-    .help("系统固定右侧锚点（控制中心 · 时钟）")
+    .help(L10n.tr("layout.anchor.help"))
   }
 
   private func iconChip(item: ItemDescriptor, bucket: IconBucket) -> some View {
@@ -476,14 +477,14 @@ struct MenuBarLayoutView: View {
     }
     .help(
       isOwn
-        ? "FlipBar\n拖拽或右键选择常驻、仅在指定页显示或始终隐藏"
+        ? L10n.tr("layout.chip.help.own")
         : isSys
-        ? "\(item.name)（系统/常驻）\n左右拖拽调整顺序（全页同步）"
+        ? L10n.tr("layout.chip.help.sys", item.name)
         : (showPinnedCue
-          ? "\(item.displayName)（常驻）\n页内拖拽调整穿插位置；从顶部「常驻区」拖出或右键可取消常驻"
+          ? L10n.tr("layout.chip.help.pinned", item.displayName)
           : (running
-            ? "\(item.displayName)\n\(item.bundle)\n拖拽排序/换页 · 右键快捷移至"
-            : "\(item.displayName)（离线）\n\(item.bundle)\n拖拽排序/换页 · 右键快捷移至"))
+            ? L10n.tr("layout.chip.help.online", item.displayName, item.bundle)
+            : L10n.tr("layout.chip.help.offline", item.displayName, item.bundle)))
     )
     .onDrag {
       store.beginDrag(item.key, from: bucket)
@@ -500,13 +501,13 @@ struct MenuBarLayoutView: View {
         Button {
           store.moveItem(item.key, in: bucket, by: -1)
         } label: {
-          Label("向左移", systemImage: "arrow.left")
+          Label(L10n.tr("layout.ctx.moveLeft"), systemImage: "arrow.left")
         }
         .disabled(pos <= 0)
         Button {
           store.moveItem(item.key, in: bucket, by: 1)
         } label: {
-          Label("向右移", systemImage: "arrow.right")
+          Label(L10n.tr("layout.ctx.moveRight"), systemImage: "arrow.right")
         }
         .disabled(pos >= itemsInBucket.count - 1)
       }
@@ -516,9 +517,9 @@ struct MenuBarLayoutView: View {
           store.assign(item.bundle, to: .alwaysVisible)
         } label: {
           if actualBucket == .alwaysVisible {
-            Label("常驻区（全页显示）", systemImage: "checkmark")
+            Label(L10n.tr("layout.ctx.pinnedCurrent"), systemImage: "checkmark")
           } else {
-            Text("移至常驻区（全页显示）")
+            Text(L10n.tr("layout.ctx.moveToPinned"))
           }
         }
         Divider()
@@ -529,7 +530,7 @@ struct MenuBarLayoutView: View {
             if actualBucket == .page(idx) {
               Label(page.name, systemImage: "checkmark")
             } else {
-              Text(isOwn ? "仅在 \(page.name) 显示" : "移至 \(page.name)")
+              Text(isOwn ? L10n.tr("layout.ctx.showOnlyOn", page.name) : L10n.tr("layout.ctx.moveToPage", page.name))
             }
           }
         }
@@ -538,9 +539,9 @@ struct MenuBarLayoutView: View {
           store.assign(item.bundle, to: .alwaysHidden)
         } label: {
           if actualBucket == .alwaysHidden {
-            Label("始终隐藏区", systemImage: "checkmark")
+            Label(L10n.tr("layout.ctx.hiddenCurrent"), systemImage: "checkmark")
           } else {
-            Text("移至始终隐藏区")
+            Text(L10n.tr("layout.ctx.moveToHidden"))
           }
         }
       }

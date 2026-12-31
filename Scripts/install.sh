@@ -23,7 +23,9 @@ resolve_sign_identity() {
     printf '%s' "$SIGN_IDENTITY"
     return
   fi
-  if /usr/bin/security find-identity -p codesigning 2>/dev/null | grep -Fq '"FlipBar Dev"'; then
+  local identities
+  identities="$(/usr/bin/security find-identity -p codesigning 2>/dev/null || true)"
+  if [[ "$identities" == *'"FlipBar Dev"'* ]]; then
     printf '%s' "FlipBar Dev"
     return
   fi

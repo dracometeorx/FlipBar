@@ -12,7 +12,7 @@ import SwiftUI
       backing: .buffered,
       defer: false
     )
-    window.title = "FlipBar 设置"
+    window.title = L10n.tr("window.settings.title")
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.minSize = NSSize(width: 700, height: 500)
@@ -31,6 +31,10 @@ import SwiftUI
     fatalError("init(coder:) has not been implemented")
   }
 
+  func refreshTitle() {
+    window?.title = L10n.tr("window.settings.title")
+  }
+
   func show(section: SettingsSection) {
     store.settingsSection = section
     store.refresh()
@@ -42,5 +46,6 @@ import SwiftUI
   func windowWillClose(_ notification: Notification) {
     store.hoveredRowID = nil
     store.endDrag()
+    store.setRepositioningHUD(false)
   }
 }
