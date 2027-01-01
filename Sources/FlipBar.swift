@@ -370,6 +370,51 @@ import SwiftUI
     }
   }
 
+  private func pageCacheDescriptor(forPage pageIndex: Int) -> PageStripCacheDescriptor? {
+    guard store.layout.pages.indices.contains(pageIndex) else { return nil }
+    let running = Set(store.apps.compactMap(\.bundleIdentifier))
+    let detected = Set(store.entries.map(\.bundle))
+    let pageID = store.layout.pages[pageIndex].id
+    let canRestrict = store.enabled && store.canEnable
+
+    let ownHidden: Bool
+    if store.trusted && store.scroll {
+      switch store.layout.ownIconPlacement {
+      case .alwaysVisible: ownHidden = false
+      case .alwaysHidden: ownHidden = true
+      case .page(let id): ownHidden = canRestrict && pageID != id
+      }
+    } else {
+      ownHidden = false
+    }
+
+    let batteryHidden: Bool
+    if store.appearance.showBatteryWidget {
+      switch store.layout.batteryWidgetPlacement {
+      case .alwaysVisible: batteryHidden = false
+      case .alwaysHidden: batteryHidden = true
+      case .page(let id): batteryHidden = canRestrict && pageID != id
+      }
+    } else {
+      batteryHidden = true
+    }
+
+    let focusVisible = store.active && store.appearance.showFocusProxy && store.focusInfo.isActive
+    let iconStyleToken =
+      "\(store.appearance.menuBarIcon.rawValue):\(store.appearance.showCountBadge ? 1 : 0):\(store.appearance.batteryColorStatus ? 1 : 0)"
+    let signature = store.layout.pageVisualSignature(
+      forPage: pageIndex,
+      running: running,
+      detected: detected,
+      detectedItemKeys: store.entries.map(\.itemKey),
+      ownIconVisible: !ownHidden,
+      batteryWidgetVisible: !batteryHidden,
+      focusProxyVisible: focusVisible,
+      iconStyleToken: iconStyleToken
+    )
+    return PageStripCacheDescriptor(pageID: pageID, signature: signature)
+  }
+
   private func transitionToPage(
     _ targetIndex: Int,
     on screen: NSScreen?,
@@ -378,9 +423,13 @@ import SwiftUI
     shouldCommit: (@MainActor () -> Bool)? = nil,
     onAbort: (@MainActor () -> Void)? = nil
   ) {
+    let fromDesc = pageCacheDescriptor(forPage: store.activePageIndex)
+    let targetDesc = pageCacheDescriptor(forPage: targetIndex)
     barTransition.run(
       screen: screen,
       direction: direction,
+      fromPage: fromDesc,
+      targetPage: targetDesc,
       resolveStationaryRightX: makeStationaryRightXResolver(toPage: targetIndex, on: screen),
       animate: store.appearance.animateTransitions,
       shouldCommit: shouldCommit,

@@ -2018,6 +2018,162 @@ enum MenuBarMatting {
 
     return out
   }
+
+  static func isDarkBackground(bgBytes: [UInt8], pixelCount: Int) -> Bool {
+    guard pixelCount > 0, bgBytes.count >= pixelCount * 4 else { return false }
+    let step = max(1, pixelCount / 1024)
+    var sum = 0.0
+    var count = 0
+    var idx = 0
+    while idx < pixelCount {
+      let o = idx * 4
+      let r = Double(bgBytes[o])
+      let g = Double(bgBytes[o + 1])
+      let b = Double(bgBytes[o + 2])
+      sum += 0.299 * r + 0.587 * g + 0.114 * b
+      count += 1
+      idx += step
+    }
+    guard count > 0 else { return false }
+    return (sum / Double(count)) < 128.0
+  }
+
+  static func rightAlignedOffset(
+    cachedWidth: CGFloat,
+    currentWidth: CGFloat,
+    maxDelta: CGFloat = 16.0
+  ) -> CGFloat? {
+    guard cachedWidth > 0, currentWidth > 0, abs(currentWidth - cachedWidth) <= maxDelta else {
+      return nil
+    }
+    return currentWidth - cachedWidth
+  }
+
+  static func cacheMatches(
+    cachedSignature: [String],
+    expectedSignature: [String],
+    cachedScaleMilli: Int,
+    currentScaleMilli: Int,
+    cachedBarHeightPx: Int,
+    currentBarHeightPx: Int,
+    cachedIsDark: Bool,
+    currentIsDark: Bool,
+    cachedWidth: CGFloat,
+    currentWidth: CGFloat,
+    maxWidthDelta: CGFloat = 16.0
+  ) -> CGFloat? {
+    guard cachedSignature == expectedSignature,
+      cachedScaleMilli == currentScaleMilli,
+      cachedBarHeightPx == currentBarHeightPx,
+      cachedIsDark == currentIsDark
+    else {
+      return nil
+    }
+    return rightAlignedOffset(
+      cachedWidth: cachedWidth, currentWidth: currentWidth, maxDelta: maxWidthDelta)
+  }
+
+  static func iconsMatchClosely(
+    first: [UInt8],
+    second: [UInt8],
+    pixelCount: Int,
+    tolerance: Int = 10
+  ) -> Bool {
+    guard pixelCount > 0, first.count >= pixelCount * 4, second.count >= pixelCount * 4 else {
+      return false
+    }
+    var changed = 0
+    for idx in 0..<pixelCount {
+      let o = idx * 4
+      let dr = abs(Int(first[o]) - Int(second[o]))
+      let dg = abs(Int(first[o + 1]) - Int(second[o + 1]))
+      let db = abs(Int(first[o + 2]) - Int(second[o + 2]))
+      let da = abs(Int(first[o + 3]) - Int(second[o + 3]))
+      if max(max(dr, dg), max(db, da)) > tolerance {
+        changed += 1
+      }
+    }
+    let maxAllowed = max(8, pixelCount / 1500)
+    return changed <= maxAllowed
+  }
+
+  static func canReuseHandoffBoundary(
+    inheritedMaxX: CGFloat,
+    requiredMaxX: CGFloat,
+    tolerance: CGFloat = 1.0
+  ) -> Bool {
+    inheritedMaxX + tolerance >= requiredMaxX
+  }
+
+  static func canCacheCapturedSource(
+    now: TimeInterval,
+    lastSwapAt: TimeInterval?,
+    settleWindow: TimeInterval = 0.90
+  ) -> Bool {
+    lastSwapAt.map { (now - $0) >= settleWindow } ?? true
+  }
+
+  static func shouldRefreshFilterCache(
+    cachedMenubarWindowID: UInt32?,
+    currentMenubarWindowID: UInt32?
+  ) -> Bool {
+    guard let cachedMenubarWindowID else { return true }
+    guard let currentMenubarWindowID else { return false }
+    return cachedMenubarWindowID != currentMenubarWindowID
+  }
+}
+
+struct PageStripSlotKey: Hashable, Equatable {
+  let pageID: String
+  let displayID: UInt32
+  let isDarkBackground: Bool
+}
+
+struct PageStripCacheDescriptor: Equatable {
+  let pageID: String
+  let signature: [String]
+}
+
+extension Layout {
+  func pageVisualSignature(
+    forPage pageIndex: Int,
+    running: Set<String>,
+    detected: Set<String>,
+    detectedItemKeys: [String] = [],
+    ownIconVisible: Bool,
+    batteryWidgetVisible: Bool,
+    focusProxyVisible: Bool,
+    iconStyleToken: String
+  ) -> [String] {
+    guard pages.indices.contains(pageIndex) else { return [] }
+    let idx = normalizedActivePageIndex(pageIndex, running: running, detected: detected)
+    let pinned = running.intersection(alwaysVisible)
+    let allowedThirdParty: Set<String>
+    if idx == 0 {
+      let otherPages = Set(pages.dropFirst().flatMap(\.apps))
+      let hiddenCandidates = otherPages.union(alwaysHidden)
+      let eligibleRunning = running.filter { Self.eligible($0) }
+      allowedThirdParty = eligibleRunning.subtracting(hiddenCandidates).union(pinned)
+    } else {
+      let pageApps = Set(pages[idx].apps)
+      allowedThirdParty = pinned.union(running.intersection(pageApps))
+    }
+
+    var tokens = allowedThirdParty.sorted().map { "app:\($0)" }
+    let relevantItemKeys = Set(
+      detectedItemKeys.filter {
+        allowedThirdParty.contains(ItemKey.bundle(from: $0)) && !SystemItemInfo.isTransientKey($0)
+      }
+    )
+    tokens.append(contentsOf: relevantItemKeys.sorted().map { "item:\($0)" })
+    tokens.append("@page:\(pages[idx].id)")
+    tokens.append("@own:\(ownIconVisible ? 1 : 0):\(iconStyleToken)")
+    tokens.append("@battery:\(batteryWidgetVisible ? 1 : 0)")
+    tokens.append("@focus:\(focusProxyVisible ? 1 : 0)")
+    tokens.append("@order:\(pages[idx].itemOrder.joined(separator: ","))")
+    tokens.append("@pinnedOrder:\(alwaysVisibleItemOrder.joined(separator: ","))")
+    return tokens
+  }
 }
 
 enum NewAppPolicy: String, CaseIterable, Codable, Equatable {

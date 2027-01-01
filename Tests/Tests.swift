@@ -2012,6 +2012,288 @@ import Foundation
         scrollingDeltaY: 5.0, isDirectionInvertedFromDevice: false, invertScroll: true) == 1
     )
 
+    // Page strip cache & matting helpers
+    // isDarkBackground
+    let darkBytes = [UInt8](repeating: 30, count: 16 * 4)
+    let lightBytes = [UInt8](repeating: 220, count: 16 * 4)
+    check(MenuBarMatting.isDarkBackground(bgBytes: darkBytes, pixelCount: 16))
+    check(!MenuBarMatting.isDarkBackground(bgBytes: lightBytes, pixelCount: 16))
+    check(!MenuBarMatting.isDarkBackground(bgBytes: [], pixelCount: 0))
+    check(!MenuBarMatting.isDarkBackground(bgBytes: [0, 0], pixelCount: 4))
+
+    // rightAlignedOffset
+    check(MenuBarMatting.rightAlignedOffset(cachedWidth: 200, currentWidth: 200) == 0)
+    check(MenuBarMatting.rightAlignedOffset(cachedWidth: 200, currentWidth: 206) == 6)
+    check(MenuBarMatting.rightAlignedOffset(cachedWidth: 200, currentWidth: 188) == -12)
+    check(MenuBarMatting.rightAlignedOffset(cachedWidth: 200, currentWidth: 220) == nil)
+    check(MenuBarMatting.rightAlignedOffset(cachedWidth: 0, currentWidth: 200) == nil)
+    check(MenuBarMatting.rightAlignedOffset(cachedWidth: 200, currentWidth: 0) == nil)
+
+    // cacheMatches
+    let sigA = ["app:com.example.a", "@page:page-1"]
+    let sigB = ["app:com.example.b", "@page:page-1"]
+    check(
+      MenuBarMatting.cacheMatches(
+        cachedSignature: sigA,
+        expectedSignature: sigA,
+        cachedScaleMilli: 2000,
+        currentScaleMilli: 2000,
+        cachedBarHeightPx: 48,
+        currentBarHeightPx: 48,
+        cachedIsDark: true,
+        currentIsDark: true,
+        cachedWidth: 240,
+        currentWidth: 248
+      ) == 8
+    )
+    check(
+      MenuBarMatting.cacheMatches(
+        cachedSignature: sigA,
+        expectedSignature: sigB,
+        cachedScaleMilli: 2000,
+        currentScaleMilli: 2000,
+        cachedBarHeightPx: 48,
+        currentBarHeightPx: 48,
+        cachedIsDark: true,
+        currentIsDark: true,
+        cachedWidth: 240,
+        currentWidth: 240
+      ) == nil
+    )
+    check(
+      MenuBarMatting.cacheMatches(
+        cachedSignature: sigA,
+        expectedSignature: sigA,
+        cachedScaleMilli: 2000,
+        currentScaleMilli: 1000,
+        cachedBarHeightPx: 48,
+        currentBarHeightPx: 48,
+        cachedIsDark: true,
+        currentIsDark: true,
+        cachedWidth: 240,
+        currentWidth: 240
+      ) == nil
+    )
+    check(
+      MenuBarMatting.cacheMatches(
+        cachedSignature: sigA,
+        expectedSignature: sigA,
+        cachedScaleMilli: 2000,
+        currentScaleMilli: 2000,
+        cachedBarHeightPx: 48,
+        currentBarHeightPx: 64,
+        cachedIsDark: true,
+        currentIsDark: true,
+        cachedWidth: 240,
+        currentWidth: 240
+      ) == nil
+    )
+    check(
+      MenuBarMatting.cacheMatches(
+        cachedSignature: sigA,
+        expectedSignature: sigA,
+        cachedScaleMilli: 2000,
+        currentScaleMilli: 2000,
+        cachedBarHeightPx: 48,
+        currentBarHeightPx: 48,
+        cachedIsDark: true,
+        currentIsDark: false,
+        cachedWidth: 240,
+        currentWidth: 240
+      ) == nil
+    )
+    check(
+      MenuBarMatting.cacheMatches(
+        cachedSignature: sigA,
+        expectedSignature: sigA,
+        cachedScaleMilli: 2000,
+        currentScaleMilli: 2000,
+        cachedBarHeightPx: 48,
+        currentBarHeightPx: 48,
+        cachedIsDark: true,
+        currentIsDark: true,
+        cachedWidth: 240,
+        currentWidth: 260
+      ) == nil
+    )
+
+    // iconsMatchClosely
+    let pxCount = 100
+    let imgBase = [UInt8](repeating: 100, count: pxCount * 4)
+    var imgNoisy = imgBase
+    imgNoisy[0] = 108  // within tolerance 10
+    imgNoisy[3] = 92   // alpha within tolerance 10
+    var imgDiff = imgBase
+    for i in 0..<12 {
+      imgDiff[i * 4] = 200
+    }
+    check(MenuBarMatting.iconsMatchClosely(first: imgBase, second: imgBase, pixelCount: pxCount))
+    check(MenuBarMatting.iconsMatchClosely(first: imgBase, second: imgNoisy, pixelCount: pxCount))
+    check(!MenuBarMatting.iconsMatchClosely(first: imgBase, second: imgDiff, pixelCount: pxCount))
+
+    // Layout.pageVisualSignature
+    var sigLayout = Layout([])
+    sigLayout.assign("com.example.p1", to: .page(0))
+    sigLayout.assign("com.example.p2", to: .page(1))
+    let sigP0Base = sigLayout.pageVisualSignature(
+      forPage: 0,
+      running: ["com.example.p1", "com.example.p2"],
+      detected: ["com.example.p1", "com.example.p2"],
+      ownIconVisible: true,
+      batteryWidgetVisible: true,
+      focusProxyVisible: false,
+      iconStyleToken: "chevron:0:1"
+    )
+    let sigP0OwnHidden = sigLayout.pageVisualSignature(
+      forPage: 0,
+      running: ["com.example.p1", "com.example.p2"],
+      detected: ["com.example.p1", "com.example.p2"],
+      ownIconVisible: false,
+      batteryWidgetVisible: true,
+      focusProxyVisible: false,
+      iconStyleToken: "chevron:0:1"
+    )
+    let sigP0BatteryHidden = sigLayout.pageVisualSignature(
+      forPage: 0,
+      running: ["com.example.p1", "com.example.p2"],
+      detected: ["com.example.p1", "com.example.p2"],
+      ownIconVisible: true,
+      batteryWidgetVisible: false,
+      focusProxyVisible: false,
+      iconStyleToken: "chevron:0:1"
+    )
+    let sigP0StyleChanged = sigLayout.pageVisualSignature(
+      forPage: 0,
+      running: ["com.example.p1", "com.example.p2"],
+      detected: ["com.example.p1", "com.example.p2"],
+      ownIconVisible: true,
+      batteryWidgetVisible: true,
+      focusProxyVisible: false,
+      iconStyleToken: "dots:1:1"
+    )
+    let sigP0P2Launched = sigLayout.pageVisualSignature(
+      forPage: 0,
+      running: ["com.example.p1", "com.example.p2", "com.example.p2b"],
+      detected: ["com.example.p1", "com.example.p2", "com.example.p2b"],
+      ownIconVisible: true,
+      batteryWidgetVisible: true,
+      focusProxyVisible: false,
+      iconStyleToken: "chevron:0:1"
+    )
+    sigLayout.assign("com.example.p2b", to: .page(1))
+    let sigP0UnrelatedP2 = sigLayout.pageVisualSignature(
+      forPage: 0,
+      running: ["com.example.p1", "com.example.p2", "com.example.p2b"],
+      detected: ["com.example.p1", "com.example.p2", "com.example.p2b"],
+      ownIconVisible: true,
+      batteryWidgetVisible: true,
+      focusProxyVisible: false,
+      iconStyleToken: "chevron:0:1"
+    )
+    let sigP0P1Quit = sigLayout.pageVisualSignature(
+      forPage: 0,
+      running: ["com.example.p2"],
+      detected: ["com.example.p2"],
+      ownIconVisible: true,
+      batteryWidgetVisible: true,
+      focusProxyVisible: false,
+      iconStyleToken: "chevron:0:1"
+    )
+    sigLayout.setItemOrder(["com.example.p1"], for: .page(0))
+    let sigP0Reordered = sigLayout.pageVisualSignature(
+      forPage: 0,
+      running: ["com.example.p1", "com.example.p2"],
+      detected: ["com.example.p1", "com.example.p2"],
+      ownIconVisible: true,
+      batteryWidgetVisible: true,
+      focusProxyVisible: false,
+      iconStyleToken: "chevron:0:1"
+    )
+    check(sigP0Base != sigP0OwnHidden)
+    check(sigP0Base != sigP0BatteryHidden)
+    check(sigP0Base != sigP0StyleChanged)
+    check(sigP0Base != sigP0P1Quit)
+    check(sigP0Base != sigP0P2Launched)
+    check(sigP0Base == sigP0UnrelatedP2)
+    check(sigP0Base != sigP0Reordered)
+
+    // Codex review regression checks
+    // 1. canReuseHandoffBoundary
+    check(MenuBarMatting.canReuseHandoffBoundary(inheritedMaxX: 1060, requiredMaxX: 1060))
+    check(MenuBarMatting.canReuseHandoffBoundary(inheritedMaxX: 1060, requiredMaxX: 1061))
+    check(MenuBarMatting.canReuseHandoffBoundary(inheritedMaxX: 1262, requiredMaxX: 1060))
+    check(!MenuBarMatting.canReuseHandoffBoundary(inheritedMaxX: 1060, requiredMaxX: 1262))
+
+    // 2. canCacheCapturedSource
+    check(MenuBarMatting.canCacheCapturedSource(now: 10.0, lastSwapAt: nil))
+    check(!MenuBarMatting.canCacheCapturedSource(now: 10.15, lastSwapAt: 10.0))
+    check(!MenuBarMatting.canCacheCapturedSource(now: 10.89, lastSwapAt: 10.0))
+    check(MenuBarMatting.canCacheCapturedSource(now: 10.90, lastSwapAt: 10.0))
+    check(MenuBarMatting.canCacheCapturedSource(now: 12.0, lastSwapAt: 10.0))
+
+    // 3. pageVisualSignature detectedItemKeys (multi-item app modules)
+    var multiLayout = Layout([])
+    multiLayout.assign("eu.exelban.Stats", to: .page(0))
+    multiLayout.assign("com.example.otherP2", to: .page(1))
+    let statsBoth = multiLayout.pageVisualSignature(
+      forPage: 0,
+      running: ["eu.exelban.Stats", "com.example.otherP2"],
+      detected: ["eu.exelban.Stats", "com.example.otherP2"],
+      detectedItemKeys: ["eu.exelban.Stats::id:Disk", "eu.exelban.Stats::id:Network"],
+      ownIconVisible: true,
+      batteryWidgetVisible: true,
+      focusProxyVisible: false,
+      iconStyleToken: "chevron:0:1"
+    )
+    let statsNetworkOnly = multiLayout.pageVisualSignature(
+      forPage: 0,
+      running: ["eu.exelban.Stats", "com.example.otherP2"],
+      detected: ["eu.exelban.Stats", "com.example.otherP2"],
+      detectedItemKeys: ["eu.exelban.Stats::id:Network"],
+      ownIconVisible: true,
+      batteryWidgetVisible: true,
+      focusProxyVisible: false,
+      iconStyleToken: "chevron:0:1"
+    )
+    let statsBothWithP2Item = multiLayout.pageVisualSignature(
+      forPage: 0,
+      running: ["eu.exelban.Stats", "com.example.otherP2"],
+      detected: ["eu.exelban.Stats", "com.example.otherP2"],
+      detectedItemKeys: [
+        "eu.exelban.Stats::id:Network",
+        "eu.exelban.Stats::id:Disk",
+        "eu.exelban.Stats::id:Disk",
+        "com.example.otherP2::id:Tray",
+      ],
+      ownIconVisible: true,
+      batteryWidgetVisible: true,
+      focusProxyVisible: false,
+      iconStyleToken: "chevron:0:1"
+    )
+    check(statsBoth != statsNetworkOnly)
+    check(statsBoth == statsBothWithP2Item)
+
+    // Desktop 2 / Space switch filter cache invalidation & polarity-separated slot keys
+    check(
+      MenuBarMatting.shouldRefreshFilterCache(
+        cachedMenubarWindowID: nil, currentMenubarWindowID: 13010)
+    )
+    check(
+      !MenuBarMatting.shouldRefreshFilterCache(
+        cachedMenubarWindowID: 13010, currentMenubarWindowID: 13010)
+    )
+    check(
+      MenuBarMatting.shouldRefreshFilterCache(
+        cachedMenubarWindowID: 13010, currentMenubarWindowID: 13634)
+    )
+    check(
+      !MenuBarMatting.shouldRefreshFilterCache(
+        cachedMenubarWindowID: 13010, currentMenubarWindowID: nil)
+    )
+    let lightSlot = PageStripSlotKey(pageID: "page-1", displayID: 1, isDarkBackground: false)
+    let darkSlot = PageStripSlotKey(pageID: "page-1", displayID: 1, isDarkBackground: true)
+    check(lightSlot != darkSlot)
+
     print(
       "\(n) checks passed. MenuBarClientCore configuration only (no activation): \(FBVisibility.checkConfiguration())"
     )
